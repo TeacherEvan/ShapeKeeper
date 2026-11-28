@@ -10,7 +10,10 @@ Routes:
 
 import json
 import os
+import threading
+import time
 import urllib.parse
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -21,10 +24,34 @@ from .store import OrderStore
 
 MAX_BODY = 64 * 1024
 ROOT = Path(__file__).resolve().parent
+CHECKOUT_LIMIT = 5  # sessions per client per window
+CHECKOUT_WINDOW_SECONDS = 60
+
+
+class RateLimiter:
+    """Fixed-window limiter for unauthenticated checkout calls."""
+
+    def __init__(self, limit=CHECKOUT_LIMIT, window=CHECKOUT_WINDOW_SECONDS):
+        self.limit = limit
+        self.window = window
+        self._events = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key):
+        now = time.monotonic()
+        with self._lock:
+            events = self._events.setdefault(key, deque())
+            while events and now - events[0] >= self.window:
+                events.popleft()
+            if len(events) >= self.limit:
+                return False
+            events.append(now)
+            return True
 
 
 class CheckoutServer(ThreadingHTTPServer):
     service: PaymentService
+    limiter: RateLimiter
 
 
 class CheckoutHandler(BaseHTTPRequestHandler):
@@ -48,7 +75,18 @@ class CheckoutHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; style-src 'unsafe-inline'; script-src 'self'",
+        )
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _js(self, body):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/javascript; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -67,6 +105,8 @@ class CheckoutHandler(BaseHTTPRequestHandler):
             return self._json(200, {"status": "ok"})
         if parsed.path == "/":
             return self._html(200, (ROOT / "checkout.html").read_bytes())
+        if parsed.path == "/checkout.js":
+            return self._js((ROOT / "checkout.js").read_bytes())
         if parsed.path == "/api/order":
             query = urllib.parse.parse_qs(parsed.query)
             try:
@@ -83,6 +123,9 @@ class CheckoutHandler(BaseHTTPRequestHandler):
         try:
             payload = self._read_json()
             if parsed.path == "/api/checkout":
+                client_ip = self.client_address[0]
+                if not self.server.limiter.allow(client_ip):  # type: ignore[attr-defined]
+                    return self._json(429, {"error": "Too many checkout attempts"})
                 return self._json(201, self.service.checkout(str(payload.get("productId", ""))))
             if parsed.path == "/webhook":
                 return self._json(200, self.service.handle_webhook(payload))
@@ -101,6 +144,7 @@ def build_server(config=None, service=None, host="127.0.0.1", port=8001):
     service = service or PaymentService(config, ZapperClient(config), OrderStore(config.db_path))
     server = CheckoutServer((host, port), CheckoutHandler)
     server.service = service
+    server.limiter = RateLimiter()
     return server
 
 

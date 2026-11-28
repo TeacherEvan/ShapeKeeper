@@ -122,6 +122,16 @@ class WebhookTests(unittest.TestCase):
         self.assertEqual(first["licenceKey"], second["licenceKey"])
         self.assertEqual(self.store.count(), 1)
 
+    def test_session_id_mismatch_is_rejected(self):
+        payload = notification(self.checkout["orderId"])
+        payload["sessionId"] = "session-attacker"
+        payload["signature"] = compute_signature("site-key", payload)
+        with self.assertRaises(PaymentError):
+            self.service.handle_webhook(payload)
+        order = self.store.get(self.checkout["orderId"])
+        self.assertIsNotNone(order)
+        self.assertEqual(order["status"], "pending")  # type: ignore[index]
+
     def test_tampered_amount_is_rejected(self):
         payload = signed(notification(self.checkout["orderId"], amount=1))
         with self.assertRaises(PaymentError):

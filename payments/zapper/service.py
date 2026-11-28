@@ -75,6 +75,8 @@ class PaymentService:
 
         if str(notification.get("currencyISOCode", "")) != "ZAR":
             raise PaymentError("Unexpected currency")
+        if str(notification.get("sessionId", "")) != str(order.get("session_id", "")):
+            raise PaymentError("sessionId does not match order")
         if str(notification.get("amount")) != str(order["amount_cents"]):
             raise PaymentError("Amount does not match order")
 

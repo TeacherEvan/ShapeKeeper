@@ -67,6 +67,28 @@ class HttpFlowTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body, {"status": "ok"})
 
+    def test_checkout_page_script_is_allowed_by_csp(self):
+        req = urllib.request.Request(self.base + "/")
+        with urllib.request.urlopen(req, timeout=5) as response:
+            html = response.read().decode("utf-8")
+            csp = response.headers.get("Content-Security-Policy", "")
+        self.assertIn('src="/checkout.js"', html)
+        self.assertNotIn("<script>", html)
+        self.assertIn("script-src 'self'", csp)
+
+        with urllib.request.urlopen(self.base + "/checkout.js", timeout=5) as response:
+            script = response.read().decode("utf-8")
+            self.assertEqual(response.headers.get_content_type(), "text/javascript")
+        self.assertIn("shapekeeper-unlock", script)
+
+    def test_checkout_is_rate_limited(self):
+        for _ in range(5):
+            status, _ = request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
+            self.assertEqual(status, 201)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
+        self.assertEqual(ctx.exception.code, 429)
+
     def test_full_checkout_webhook_licence_flow(self):
         status, checkout = request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
         self.assertEqual(status, 201)
