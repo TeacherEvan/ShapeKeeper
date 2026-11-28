@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unlock ShapeKeeper</title>
+<style>
+ body { margin:0; min-height:100vh; display:grid; place-items:center; background:#030611; color:#f8f4ea;
+        font-family:system-ui,-apple-system,sans-serif; }
+ .card { width:min(440px,92vw); padding:32px; border:1px solid rgba(255,209,102,.3); border-radius:22px;
+         background:#0b1430; box-shadow:0 24px 70px rgba(0,0,0,.65); }
+ h1 { margin:0 0 8px; font-size:1.7rem; }
+ p { color:#b9c3d6; line-height:1.55; }
+ button { width:100%; padding:14px; border:0; border-radius:12px; background:#ffd166; color:#0b1430;
+          font-weight:700; font-size:1rem; cursor:pointer; }
+ button:disabled { opacity:.55; cursor:wait; }
+ #msg { margin-top:14px; min-height:1.4em; color:#ff8fab; }
+</style>
+</head>
+<body>
+<main class="card">
+ <h1>Unlock all 100 levels</h1>
+ <p>One payment of <strong>R18</strong> permanently unlocks levels 20–100. No subscription, no perks, no advantage over other players.</p>
+ <button id="pay" type="button">Pay R18 with Zapper</button>
+ <p id="msg" role="status"></p>
+</main>
+<script>
+const msg = document.getElementById('msg');
+const btn = document.getElementById('pay');
+btn.addEventListener('click', async () => {
+  btn.disabled = true; msg.textContent = 'Starting checkout…';
+  try {
+    const res = await fetch('/api/checkout', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({productId:'shapekeeper-unlock'})
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Checkout failed');
+    // The claim token is needed to retrieve the licence after Zapper returns.
+    sessionStorage.setItem('zapperClaim', JSON.stringify({id:data.orderId, claim:data.claimToken}));
+    window.location.assign(data.redirectUrl);
+  } catch (err) { msg.textContent = err.message; btn.disabled = false; }
+});
+
+// On return from Zapper, ask our own server for the order state. The signed
+// webhook remains the authority; this endpoint only reads what it recorded.
+const claim = JSON.parse(sessionStorage.getItem('zapperClaim') || 'null');
+if (claim && new URLSearchParams(location.search).has('zapperReturn')) {
+  msg.textContent = 'Checking payment…';
+  fetch(`/api/order?id=${encodeURIComponent(claim.id)}&claim=${encodeURIComponent(claim.claim)}`)
+    .then(r => r.json())
+    .then(data => {
+      if (data.status === 'paid') {
+        msg.textContent = 'Paid. Your licence key: ' + data.licenceKey;
+        sessionStorage.removeItem('zapperClaim');
+      } else { msg.textContent = 'Payment not confirmed yet. It can take a few seconds.'; }
+    })
+    .catch(() => { msg.textContent = 'Could not check status yet.'; });
+}
+</script>
+</body>
+</html>
