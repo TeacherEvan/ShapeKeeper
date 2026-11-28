@@ -59,6 +59,19 @@ class SignatureValidationTests(unittest.TestCase):
         payload = {key: value for key, value in PAYLOAD.items() if key != "userMessage"}
         self.assertTrue(signature_is_valid(API_KEY, payload, EXPECTED))
 
+    def test_null_user_message_defaults_to_empty_string(self):
+        # Zapper's documented JS example uses `userMessage || ""`; a success
+        # notification may carry an explicit JSON null.
+        payload = dict(PAYLOAD, userMessage=None)
+        self.assertTrue(signature_is_valid(API_KEY, payload, EXPECTED))
+
+    def test_null_signed_field_defaults_to_empty_string(self):
+        payload = dict(PAYLOAD, paymentUTCDate=None)
+        expected = hashlib.sha256(
+            signature_payload(API_KEY, dict(PAYLOAD, paymentUTCDate="")).encode()
+        ).hexdigest()
+        self.assertTrue(signature_is_valid(API_KEY, payload, expected))
+
 
 if __name__ == "__main__":
     unittest.main()

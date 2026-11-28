@@ -68,6 +68,16 @@ class PaymentService:
         if not signature_is_valid(self.config.api_key, notification, signature):
             raise PaymentError("Invalid webhook signature")
 
+        def normalise(value):
+            return str(value).strip().lower()
+
+        # The notification model also carries an API-level ResponseStatus.
+        # A gateway-level failure is not a payment decision: acknowledge it so
+        # Zapper stops retrying, but never let it write to the ledger.
+        api_status = notification.get("status")
+        if api_status is not None and normalise(api_status) not in {"1", "success"}:
+            return {"status": "ignored", "reason": "api_status"}
+
         order_id = notification.get("merchantOrderId")
         order = self.store.get(order_id) if isinstance(order_id, str) else None
         if not order:
@@ -79,9 +89,11 @@ class PaymentService:
             raise PaymentError("Amount does not match order")
 
         payment_reference = str(notification.get("paymentReference", ""))
-        status = str(notification.get("paymentStatus", ""))
+        status = normalise(notification.get("paymentStatus", ""))
 
-        if status == "1":
+        # The docs' table names 1/2, while their example bodies use the strings
+        # "Success"/"Failed". Both are valid wire representations.
+        if status in {"1", "success"}:
             key = derive_licence_key(self.config.licence_secret, order_id)
             self.store.mark_paid(order_id, payment_reference, hash_licence(key))
             return {
@@ -89,11 +101,14 @@ class PaymentService:
                 "status": "paid",
                 "licenceKey": key,
             }
-        if status == "2":
+        if status in {"2", "failed"}:
             self.store.mark_failed(order_id, payment_reference)
             return {"orderId": order_id, "status": "failed"}
 
-        raise PaymentError(f"Unrecognised paymentStatus: {status}")
+        # Unknown payment decisions are acknowledged, never paid and never
+        # rejected: a 400 here would make Zapper retry a notification we can
+        # never fulfil.
+        return {"orderId": order_id, "status": "ignored", "reason": "payment_status"}
 
     def order_status(self, order_id, claim_token):
         order = self.store.get(order_id) if isinstance(order_id, str) else None
