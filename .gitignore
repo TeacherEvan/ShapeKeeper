@@ -44,6 +44,11 @@ ai-*.png
 ai_*.mjs
 ai_*.json
 
+# Python checkout service
+__pycache__/
+*.pyc
+zapper-orders.sqlite3
+
 
 *.prune/
 
