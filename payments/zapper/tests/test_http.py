@@ -123,6 +123,24 @@ class HttpFlowTests(unittest.TestCase):
         self.assertEqual(paid["status"], "paid")
         self.assertEqual(paid["licenceKey"], result["licenceKey"])
 
+    def test_documented_string_payment_status_pays_over_http(self):
+        _, checkout = request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
+        notification = {
+            "sessionId": checkout["sessionId"],
+            "amount": 1800,
+            "currencyISOCode": "ZAR",
+            "merchantOrderId": checkout["orderId"],
+            "paymentReference": "HTTP-PAY-STRING",
+            "paymentStatus": "Success",
+            "userMessage": None,
+            "paymentUTCDate": "2026-11-28T02:00:00.000Z",
+        }
+        notification["signature"] = compute_signature("site-key", notification)
+        status, result = request(self.base, "/webhook", notification)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["status"], "paid")
+        self.assertTrue(result["licenceKey"].startswith("SK-"))
+
     def test_bad_webhook_signature_returns_400(self):
         _, checkout = request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
         notification = {

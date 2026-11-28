@@ -7,7 +7,8 @@ Contracts were taken from `zapper.gitbook.io/integrations`:
 
 - `POST https://gateway.zapper.com/api/v3.1/sessions` — create a hosted session (`web/hosted-payment-page`).
 - `GET https://gateway.zapper.com/api/v3.1/payments?sessionId=...` — optional reconciliation lookup.
-- Webhook signature = `SHA256(apiKey|sessionId|amount|currencyISOCode|merchantOrderId|paymentReference|paymentStatus|paymentUTCDate|userMessage)`, compared case-insensitively (`web/hosted-payment-page`, "Signature Validation").
+- Webhook signature = `SHA256(apiKey|sessionId|amount|currencyISOCode|merchantOrderId|paymentReference|paymentStatus|paymentUTCDate|userMessage)`, compared case-insensitively (`web/hosted-payment-page`, "Signature Validation"). Missing or explicit-null signed fields hash as empty strings, matching Zapper's `userMessage || ""` example.
+- `paymentStatus` accepts both documented representations: numeric `1`/`2` and the example bodies' `"Success"`/`"Failed"` (case-insensitive). Unknown statuses are acknowledged with `ignored` rather than rejected, so Zapper does not retry a notification we can never fulfil. API-level `status != Success` is likewise ignored; it never writes to the ledger.
 
 ## Why this design
 

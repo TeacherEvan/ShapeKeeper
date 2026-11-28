@@ -156,6 +156,37 @@ class WebhookTests(unittest.TestCase):
         with self.assertRaises(PaymentError):
             self.service.handle_webhook(payload)
 
+    def test_documented_string_payment_statuses_are_accepted(self):
+        paid = notification(self.checkout["orderId"], status="Success")
+        paid["signature"] = compute_signature("site-key", paid)
+        self.assertEqual(self.service.handle_webhook(paid)["status"], "paid")
+
+        other = make_config()
+        store = OrderStore(other.db_path)
+        service = PaymentService(other, FakeClient({"status": "Success", "errors": []}), store)
+        checkout = service.checkout("shapekeeper-unlock")
+        failed = notification(checkout["orderId"], status="Failed")
+        failed["signature"] = compute_signature("site-key", failed)
+        self.assertEqual(service.handle_webhook(failed)["status"], "failed")
+
+    def test_unrecognised_status_is_ignored_not_rejected(self):
+        payload = notification(self.checkout["orderId"], status="Later")
+        payload["signature"] = compute_signature("site-key", payload)
+        result = self.service.handle_webhook(payload)
+        self.assertEqual(result["status"], "ignored")
+        order = self.store.get(self.checkout["orderId"])
+        self.assertIsNotNone(order)
+        self.assertEqual(order["status"], "pending")  # type: ignore[index]
+
+    def test_api_level_failure_status_is_ignored(self):
+        payload = signed(notification(self.checkout["orderId"]))
+        payload["status"] = "BadRequest"
+        result = self.service.handle_webhook(payload)
+        self.assertEqual(result["status"], "ignored")
+        order = self.store.get(self.checkout["orderId"])
+        self.assertIsNotNone(order)
+        self.assertEqual(order["status"], "pending")  # type: ignore[index]
+
     def test_wrong_currency_is_rejected(self):
         payload = notification(self.checkout["orderId"])
         payload["currencyISOCode"] = "USD"

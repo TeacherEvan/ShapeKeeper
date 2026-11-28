@@ -22,8 +22,15 @@ SIGNATURE_FIELDS = (
 
 
 def signature_payload(api_key: str, notification: dict) -> str:
-    """Build the exact string Zapper hashes. Missing userMessage is empty."""
-    values = [str(notification.get(field, "")) for field in SIGNATURE_FIELDS]
+    """Build the exact string Zapper hashes.
+
+    Missing and explicit-null values both hash as empty strings, matching the
+    documented JS example's `userMessage || ""`.
+    """
+    values = []
+    for field in SIGNATURE_FIELDS:
+        value = notification.get(field)
+        values.append("" if value is None else str(value))
     return "|".join([api_key, *values])
 
 
