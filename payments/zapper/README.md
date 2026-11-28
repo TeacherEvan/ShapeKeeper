@@ -59,6 +59,13 @@ localhost port directly to the internet.
 | `/api/checkout` | POST | `{"productId":"shapekeeper-unlock"}` | 201: `orderId`, `claimToken`, `redirectUrl`, `amountCents` |
 | `/webhook` | POST | Zapper notification incl. `signature` | 200: `orderId`, `status`, `licenceKey` on success |
 | `/api/order?id=…&claim=…` | GET | order id + claim token | `status`, and `licenceKey` once paid |
+| `/checkout.js` | GET | — | browser checkout script (served same-origin under CSP) |
+
+The webhook accepts a payment only when **all** of these hold: the V3.1
+signature is valid, the order exists, currency is ZAR, the notification's
+`sessionId` matches the order's stored session, and the amount matches the
+server-side price. Unauthenticated `/api/checkout` is limited to **5 sessions
+per client IP per 60 seconds**; a 6th call returns HTTP 429.
 
 ## Tests
 
