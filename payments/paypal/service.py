@@ -50,7 +50,7 @@ class PaymentService:
             "paypalOrderId": paypal_order["id"],
             "redirectUrl": paypal_order["approveUrl"],
             "amountCents": product["amount_cents"],
-            "currency": "ZAR",
+            "currency": self.config.currency,
             "status": "pending",
         }
 
@@ -68,7 +68,12 @@ class PaymentService:
             # Acknowledge, never issue a key.
             return {"status": "ignored", "reason": "unknown-order"}
 
-        if event_type == "CHECKOUT.ORDER.APPROVED":
+        # Only a completed capture proves money moved. Approval is not payment:
+        # capture can still fail (INSTRUMENT_DECLINED) or sit PENDING (eCheck/review).
+        if event_type == "PAYMENT.CAPTURE.COMPLETED":
+            capture_status = str(resource.get("status", "COMPLETED")).upper()
+            if capture_status != "COMPLETED":
+                return {"orderId": order["order_id"], "status": "ignored", "reason": "capture-pending"}
             if order["status"] == "paid":
                 return {"orderId": order["order_id"], "status": "already-paid"}
             key = derive_licence_key(self.config.licence_secret, order["order_id"])

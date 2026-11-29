@@ -6,11 +6,13 @@ No credential value is logged, stored in the repo, or sent anywhere but api-m.pa
 
 import base64
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
-from .config import PayPalConfig
+from .config import PayPalConfig, format_amount
 
 
 class PayPalError(RuntimeError):
@@ -29,6 +31,7 @@ class PayPalClient:
         self.config = config
         self.transport = transport
         self._token = None
+        self._token_expires_at = 0.0
 
     def _call(self, method, url, headers, body):
         try:
@@ -44,7 +47,8 @@ class PayPalClient:
         return response
 
     def access_token(self):
-        if self._token:
+        # Refresh 300s before expiry (skill: never let a 401 spike at the boundary).
+        if self._token and time.monotonic() < self._token_expires_at:
             return self._token
         basic = base64.b64encode(
             f"{self.config.client_id}:{self.config.client_secret}".encode("utf-8")
@@ -62,7 +66,9 @@ class PayPalClient:
         token = response.get("access_token")
         if not token:
             raise PayPalError("PayPal token response has no access_token")
+        expires_in = int(response.get("expires_in", 0))
         self._token = token
+        self._token_expires_at = time.monotonic() + max(0, expires_in - 300)
         return token
 
     def _auth_headers(self):
@@ -71,6 +77,11 @@ class PayPalClient:
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
+
+    @staticmethod
+    def _request_id():
+        """UUIDv4 = 36 single-byte chars, under PayPal's 38-char ceiling."""
+        return str(uuid.uuid4())
 
     def create_order(self, order_id, amount_cents):
         if int(amount_cents) <= 0:
@@ -83,8 +94,8 @@ class PayPalClient:
                     "custom_id": str(order_id),
                     "description": "ShapeKeeper Levels 20-100 (permanent unlock)",
                     "amount": {
-                        "currency_code": "ZAR",
-                        "value": f"{int(amount_cents) / 100:.2f}",
+                        "currency_code": self.config.currency,
+                        "value": format_amount(self.config.currency, amount_cents),
                     },
                 }
             ],
@@ -94,10 +105,12 @@ class PayPalClient:
                 "user_action": "PAY_NOW",
             },
         }
+        headers = self._auth_headers()
+        headers["PayPal-Request-Id"] = self._request_id()
         response = self._call(
             "POST",
-            f"{self.config.base_url}/v1/checkout/orders",
-            self._auth_headers(),
+            f"{self.config.base_url}/v2/checkout/orders",
+            headers,
             body,
         )
         order_id_value = response.get("id")
@@ -112,10 +125,12 @@ class PayPalClient:
         return {"id": order_id_value, "approveUrl": approve_url, "status": response.get("status")}
 
     def capture_order(self, paypal_order_id):
+        headers = self._auth_headers()
+        headers["PayPal-Request-Id"] = self._request_id()
         response = self._call(
             "POST",
-            f"{self.config.base_url}/v1/checkout/orders/{urllib.parse.quote(str(paypal_order_id), safe='')}/capture",
-            self._auth_headers(),
+            f"{self.config.base_url}/v2/checkout/orders/{urllib.parse.quote(str(paypal_order_id), safe='')}/capture",
+            headers,
             {},
         )
         captures = []

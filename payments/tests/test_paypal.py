@@ -56,7 +56,7 @@ def order_response(order_id="ORDER-1"):
         "status": "CREATED",
         "links": [
             {"href": f"https://www.sandbox.paypal.com/checkoutnow?token={order_id}", "rel": "approve"},
-            {"href": "https://api-m.sandbox.paypal.com/v1/checkout/orders", "rel": "self"},
+            {"href": "https://api-m.sandbox.paypal.com/v2/checkout/orders", "rel": "self"},
         ],
     }
 
@@ -86,18 +86,25 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(headers["Authorization"], f"Basic {expected}")
         self.assertEqual(urllib.parse.parse_qs(body), {"grant_type": ["client_credentials"]})
 
-    def test_create_order_posts_zar_1800_with_custom_id(self):
+    def test_create_order_posts_usd_v2_with_request_id(self):
         transport = FakeTransport([(200, TOKEN), (201, order_response())])
         client = PayPalClient(make_config(), transport)
         result = client.create_order("order-42", 1800)
         self.assertEqual(result["id"], "ORDER-1")
         method, url, headers, body, _ = transport.calls[1]
-        self.assertEqual(url, "https://api-m.sandbox.paypal.com/v1/checkout/orders")
+        self.assertEqual(url, "https://api-m.sandbox.paypal.com/v2/checkout/orders")
         self.assertEqual(headers["Authorization"], "Bearer ACCESS")
+        self.assertEqual(len(headers["PayPal-Request-Id"]), 36)
         self.assertEqual(body["intent"], "CAPTURE")
         unit = body["purchase_units"][0]
         self.assertEqual(unit["custom_id"], "order-42")
-        self.assertEqual(unit["amount"], {"currency_code": "ZAR", "value": "18.00"})
+        # ZAR is not a PayPal settlement currency; USD is the safe default.
+        self.assertEqual(unit["amount"], {"currency_code": "USD", "value": "18.00"})
+
+    def test_zar_is_rejected_at_config_time(self):
+        with self.assertRaises(ValueError) as caught:
+            make_config(currency="ZAR")
+        self.assertIn("Unsupported PayPal settlement currency", str(caught.exception))
 
     def test_approve_url_is_the_approve_link(self):
         transport = FakeTransport([(200, TOKEN), (201, order_response("ORDER-9"))])
@@ -115,8 +122,9 @@ class ClientTests(unittest.TestCase):
         client = PayPalClient(make_config(), transport)
         result = client.capture_order("ORDER-1")
         self.assertEqual(result["capture_id"], "CAP-1")
-        method, url, _, _, _ = transport.calls[1]
-        self.assertEqual(url, "https://api-m.sandbox.paypal.com/v1/checkout/orders/ORDER-1/capture")
+        method, url, headers, _, _ = transport.calls[1]
+        self.assertEqual(url, "https://api-m.sandbox.paypal.com/v2/checkout/orders/ORDER-1/capture")
+        self.assertEqual(len(headers["PayPal-Request-Id"]), 36)
 
     def test_http_error_becomes_paypal_error(self):
         transport = FakeTransport([(500, {})])
@@ -180,11 +188,11 @@ class StubClient:
         return self.verified
 
 
-def approved_event(paypal_order_id="PAYPAL-x"):
+def approved_event(paypal_order_id="PAYPAL-x", capture_status="COMPLETED"):
     return {
         "id": "WH-1",
-        "event_type": "CHECKOUT.ORDER.APPROVED",
-        "resource": {"id": paypal_order_id},
+        "event_type": "PAYMENT.CAPTURE.COMPLETED",
+        "resource": {"id": paypal_order_id, "status": capture_status},
     }
 
 
@@ -199,8 +207,27 @@ class ServiceTests(unittest.TestCase):
         service, store = self.make_service()
         result = service.checkout("shapekeeper-unlock")
         self.assertEqual(result["amountCents"], 1800)
-        self.assertEqual(result["currency"], "ZAR")
+        self.assertEqual(result["currency"], "USD")
         self.assertEqual(store.count(), 1)
+
+    def test_pending_capture_never_issues_licence(self):
+        service, store = self.make_service()
+        checkout = service.checkout("shapekeeper-unlock")
+        result = service.handle_webhook(
+            WEBHOOK_HEADERS,
+            approved_event(checkout["paypalOrderId"], capture_status="PENDING"),
+        )
+        self.assertEqual(result["status"], "ignored")
+        self.assertEqual(result["reason"], "capture-pending")
+        self.assertEqual(store.get(checkout["orderId"])["status"], "pending")
+
+    def test_order_approval_alone_never_issues_licence(self):
+        service, store = self.make_service()
+        checkout = service.checkout("shapekeeper-unlock")
+        event = {"id": "WH-1", "event_type": "CHECKOUT.ORDER.APPROVED",
+                 "resource": {"id": checkout["paypalOrderId"]}}
+        result = service.handle_webhook(WEBHOOK_HEADERS, event)
+        self.assertEqual(result["status"], "ignored")
 
     def test_webhook_issues_licence_key(self):
         service, store = self.make_service()
