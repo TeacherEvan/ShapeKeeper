@@ -2,10 +2,16 @@
 
 All secrets come from the environment; no key is ever written to the repo.
 This desk holds no credential value - only the variable NAMES are required here.
+
+Settlement is USD 1.00 (payments.pricing.BASE_PRICE_CENTS). Any non-USD currency
+is display-only, derived from PAYPAL_DISPLAY_RATE - never sent to PayPal.
 """
 
 import os
 from dataclasses import dataclass
+from decimal import Decimal
+
+from payments.pricing import BASE_CURRENCY, BASE_PRICE_CENTS, display_price
 
 REQUIRED = (
     "PAYPAL_CLIENT_ID",
@@ -26,24 +32,6 @@ SUPPORTED_CURRENCIES = frozenset(
         "GBP", "SGD", "SEK", "CHF", "THB", "USD",
     }
 )
-ZERO_DECIMAL_CURRENCIES = frozenset({"HUF", "JPY", "TWD"})
-
-
-def format_amount(currency, amount_cents):
-    """Render minor units as the decimal STRING PayPal expects (never a float).
-
-    Zero-decimal currencies (HUF/JPY/TWD) reject fractional notation.
-    """
-    cents = int(amount_cents)
-    if cents <= 0:
-        raise ValueError("amount must be positive")
-    code = str(currency).upper()
-    if code in ZERO_DECIMAL_CURRENCIES:
-        major = cents // 100
-        if cents % 100:
-            raise ValueError(f"{code} has no minor units; amount {cents} is not representable")
-        return str(major)
-    return f"{cents / 100:.2f}"
 
 
 @dataclass(frozen=True)
@@ -57,8 +45,10 @@ class PayPalConfig:
     db_path: str = "paypal-orders.sqlite3"
     mode: str = "sandbox"
     timeout_seconds: int = 15
-    currency: str = "USD"
-    price_cents: int = 1800
+    currency: str = BASE_CURRENCY
+    price_cents: int = BASE_PRICE_CENTS
+    display_currency: str = BASE_CURRENCY
+    display_rate: Decimal = Decimal("1")
 
     def __post_init__(self):
         if str(self.currency).upper() not in SUPPORTED_CURRENCIES:
@@ -66,10 +56,16 @@ class PayPalConfig:
                 f"Unsupported PayPal settlement currency: {self.currency}. "
                 "Use a supported settlement currency and store any display FX separately."
             )
+        # Validate the display rate at construction; invalid rates fail closed.
+        display_price(self.display_rate, self.display_currency, self.price_cents)
 
     @property
     def base_url(self):
         return _LIVE_BASE if str(self.mode).lower() == "live" else _SANDBOX_BASE
+
+    def display(self):
+        """Return the buyer-facing DisplayPrice; settlement stays USD."""
+        return display_price(self.display_rate, self.display_currency, self.price_cents)
 
     @classmethod
     def from_env(cls, environ=None):
@@ -87,8 +83,10 @@ class PayPalConfig:
             db_path=env.get("PAYPAL_DB_PATH", "paypal-orders.sqlite3"),
             mode=env.get("PAYPAL_MODE", "sandbox"),
             timeout_seconds=int(env.get("PAYPAL_TIMEOUT_SECONDS", "15")),
-            currency=env.get("PAYPAL_CURRENCY", "USD").upper(),
-            price_cents=int(env.get("PAYPAL_PRICE_CENTS", "1800")),
+            currency=env.get("PAYPAL_CURRENCY", BASE_CURRENCY).upper(),
+            price_cents=int(env.get("PAYPAL_PRICE_CENTS", str(BASE_PRICE_CENTS))),
+            display_currency=env.get("PAYPAL_DISPLAY_CURRENCY", BASE_CURRENCY).upper(),
+            display_rate=Decimal(env.get("PAYPAL_DISPLAY_RATE", "1")),
         )
 
     @classmethod

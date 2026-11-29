@@ -12,7 +12,9 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from .config import PayPalConfig, format_amount
+from payments.pricing import format_amount
+
+from .config import PayPalConfig
 
 
 class PayPalError(RuntimeError):
