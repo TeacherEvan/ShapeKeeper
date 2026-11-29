@@ -48,10 +48,6 @@ export function getLastLocalConfig() {
     return lastLocalConfig;
 }
 
-export function setLastLocalConfig(config) {
-    lastLocalConfig = config;
-}
-
 export { buildLocalGameFromConfig };
 
 export function bindLocalSetupEvents(deps) {

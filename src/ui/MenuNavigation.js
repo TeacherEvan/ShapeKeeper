@@ -465,7 +465,7 @@ export function initializeMenuNavigation() {
 /**
  * Update lobby UI with current state
  */
-export function updateLobbyUI() {
+function updateLobbyUI() {
     renderLobbyUI(lobbyManager);
 }
 

@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-    LOCAL_SAVE_VERSION,
-    createLocalSavePayload,
-    validateLocalSavePayload,
-} from './local-save-replay.js';
+import { createLocalSavePayload, validateLocalSavePayload } from './local-save-replay.js';
+
+const LOCAL_SAVE_VERSION = 1;
 
 function createSnapshot(currentPlayer = 1) {
     return {

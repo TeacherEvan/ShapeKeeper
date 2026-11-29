@@ -1,5 +1,5 @@
 export const LOCAL_SAVE_STORAGE_KEY = 'shapekeeper.local.save.v1';
-export const LOCAL_SAVE_VERSION = 1;
+const LOCAL_SAVE_VERSION = 1;
 
 import { GAME_CONSTANTS, TIMING_CONSTANTS, TURN_TIMER_OPTIONS_MS } from './constants.js';
 

@@ -362,11 +362,6 @@ export function handlePointerCancel(handler, event) {
     }
 }
 
-// Backwards-compatible aliases for integrations that still call touch handlers.
-export const handleTouchStart = handlePointerDown;
-export const handleTouchMove = handlePointerMove;
-export const handleTouchEnd = handlePointerUp;
-
 export function processClick(handler, x, y) {
     const dot = handler.getNearestDot(x, y);
     if (dot) {

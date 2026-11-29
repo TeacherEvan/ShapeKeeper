@@ -3,9 +3,9 @@ import { drawLineHandler } from './draw';
 
 /**
  * The authoritative duration field is `turnDurationMs` (schema.ts:30).
- * `resolveTurnDurationMs()` from the legacy turn_duration.js reads the old
- * `turnDurationSeconds` field and silently falls back to 10s, so a room with
- * the timer Off could still be treated as timed on a late draw.
+ * `normalizeTurnDuration()` from turnTimer.ts reads `turnDurationMs` and
+ * returns 0 for "Off" or unknown values, so a room with the timer Off
+ * correctly skips auto-draw on expiry.
  */
 
 function makeCtx(roomDoc: any) {

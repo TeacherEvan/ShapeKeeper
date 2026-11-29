@@ -9,7 +9,7 @@ function isDarkTheme() {
     );
 }
 
-export function resolveBoardColor(hex, dark = isDarkTheme()) {
+function resolveBoardColor(hex, dark = isDarkTheme()) {
     if (!dark) {
         const lower = typeof hex === 'string' ? hex.toLowerCase() : '';
         if (lower === '#ef4444' || lower === '#ff4d6d') return '#c81e32';

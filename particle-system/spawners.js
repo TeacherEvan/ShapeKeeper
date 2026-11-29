@@ -1,23 +1,5 @@
 import { GAME_CONSTANTS } from '../constants.js';
 
-export function spawnParticles(system, x, y, color, count = GAME_CONSTANTS.PARTICLE_COUNT_SQUARE) {
-    for (let i = 0; i < count; i++) {
-        const angle = (Math.PI * 2 * i) / count;
-        const speed = 1 + Math.random() * 2;
-
-        system.particles.push({
-            x,
-            y,
-            vx: Math.cos(angle) * speed,
-            vy: Math.sin(angle) * speed,
-            color,
-            size: 1.5 + Math.random() * 2,
-            life: 1.0,
-            decay: 0.015 + Math.random() * 0.01,
-        });
-    }
-}
-
 export function spawnSparkleEmojis(system, x, y, count = 3, cellSize = 20) {
     for (let i = 0; i < count; i++) {
         const offsetRange = cellSize * 1.5;

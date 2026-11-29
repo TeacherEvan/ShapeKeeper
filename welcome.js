@@ -20,8 +20,6 @@ import { AmbientSoundscape } from './src/audio/AmbientSoundscape.js';
 let welcomeAnimation = null;
 let homePager = null;
 let soundscape = null;
-// Prefer the live manager for online mode; keep the legacy LobbyManager for
-// any non-Convex fallback path (no backend available, local play, etc.).
 let liveLobbyManager = new LiveLobbyManager();
 let lobbyManager = liveLobbyManager; // alias used by MenuNavigation (online path)
 let game = null;
