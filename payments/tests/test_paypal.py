@@ -89,7 +89,7 @@ class ClientTests(unittest.TestCase):
     def test_create_order_posts_usd_v2_with_request_id(self):
         transport = FakeTransport([(200, TOKEN), (201, order_response())])
         client = PayPalClient(make_config(), transport)
-        result = client.create_order("order-42", 1800)
+        result = client.create_order("order-42", 100)
         self.assertEqual(result["id"], "ORDER-1")
         method, url, headers, body, _ = transport.calls[1]
         self.assertEqual(url, "https://api-m.sandbox.paypal.com/v2/checkout/orders")
@@ -99,7 +99,7 @@ class ClientTests(unittest.TestCase):
         unit = body["purchase_units"][0]
         self.assertEqual(unit["custom_id"], "order-42")
         # ZAR is not a PayPal settlement currency; USD is the safe default.
-        self.assertEqual(unit["amount"], {"currency_code": "USD", "value": "18.00"})
+        self.assertEqual(unit["amount"], {"currency_code": "USD", "value": "1.00"})
 
     def test_zar_is_rejected_at_config_time(self):
         with self.assertRaises(ValueError) as caught:
@@ -109,7 +109,7 @@ class ClientTests(unittest.TestCase):
     def test_approve_url_is_the_approve_link(self):
         transport = FakeTransport([(200, TOKEN), (201, order_response("ORDER-9"))])
         client = PayPalClient(make_config(), transport)
-        result = client.create_order("order-42", 1800)
+        result = client.create_order("order-42", 100)
         self.assertEqual(result["approveUrl"], "https://www.sandbox.paypal.com/checkoutnow?token=ORDER-9")
 
     def test_capture_uses_paypal_order_id(self):
@@ -206,8 +206,10 @@ class ServiceTests(unittest.TestCase):
     def test_checkout_reserves_order_and_returns_redirect(self):
         service, store = self.make_service()
         result = service.checkout("shapekeeper-unlock")
-        self.assertEqual(result["amountCents"], 1800)
+        self.assertEqual(result["amountCents"], 100)
         self.assertEqual(result["currency"], "USD")
+        self.assertEqual(result["displayAmountCents"], 100)
+        self.assertEqual(result["displayCurrency"], "USD")
         self.assertEqual(store.count(), 1)
 
     def test_pending_capture_never_issues_licence(self):

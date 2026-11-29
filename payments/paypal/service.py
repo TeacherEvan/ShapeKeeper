@@ -1,7 +1,10 @@
-"""PayPal payment orchestration for the ShapeKeeper R18 one-off unlock.
+"""PayPal payment orchestration for the ShapeKeeper USD 1.00 one-off unlock.
 
 Signed webhook verification is the sole authority that changes an order to
 `paid`. A redirect from the buyer's browser can never issue a key.
+
+The price is the single anchor in payments.pricing (USD 1.00). Non-USD values
+are display-only projections; PayPal always settles the anchor amount.
 """
 
 import secrets
@@ -12,9 +15,9 @@ from .signature import verify_webhook_signature
 from payments.zapper.licence import derive_licence_key, hash_licence
 from payments.zapper.store import OrderStore, hash_claim
 
-# Server-side price. A browser never names its own amount.
+# Server-side price: the canonical anchor, never a browser-supplied amount.
 PRODUCTS = {
-    "shapekeeper-unlock": {"name": "ShapeKeeper Levels 20-100 (permanent unlock)", "amount_cents": 1800}
+    "shapekeeper-unlock": {"name": "ShapeKeeper Levels 20-100 (permanent unlock)"}
 }
 
 
@@ -35,10 +38,12 @@ class PaymentService:
 
         order_id = str(uuid.uuid4())
         claim_token = secrets.token_urlsafe(32)
-        self.store.create(order_id, product_id, product["amount_cents"], hash_claim(claim_token))
+        amount = self.config.price_cents
+        display = self.config.display()
+        self.store.create(order_id, product_id, amount, hash_claim(claim_token))
 
         try:
-            paypal_order = self.client.create_order(order_id, product["amount_cents"])
+            paypal_order = self.client.create_order(order_id, amount)
         except Exception as exc:
             self.store.mark_failed(order_id, "")
             raise PaymentError(str(exc)) from exc
@@ -49,8 +54,10 @@ class PaymentService:
             "claimToken": claim_token,
             "paypalOrderId": paypal_order["id"],
             "redirectUrl": paypal_order["approveUrl"],
-            "amountCents": product["amount_cents"],
+            "amountCents": amount,
             "currency": self.config.currency,
+            "displayAmountCents": display.amount_cents,
+            "displayCurrency": display.currency,
             "status": "pending",
         }
 
