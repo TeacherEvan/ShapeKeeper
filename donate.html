@@ -157,6 +157,49 @@
                 color: var(--gold);
             }
 
+            .paypal-donation {
+                display: grid;
+                gap: 10px;
+                margin: 22px auto 8px;
+                padding: 18px;
+                max-width: 34ch;
+                border: 1px solid var(--line);
+                border-radius: 18px;
+                background: rgba(255, 255, 255, 0.03);
+                text-align: left;
+            }
+
+            .paypal-donation label {
+                color: var(--muted);
+                font-size: 0.85rem;
+            }
+
+            .paypal-donation select {
+                width: 100%;
+                min-height: 42px;
+                margin-top: 6px;
+                padding: 8px 10px;
+                border: 1px solid var(--line);
+                border-radius: 10px;
+                color: var(--ink);
+                background: var(--panel);
+                font: inherit;
+            }
+
+            .paypal-donation .button[disabled] {
+                opacity: 0.45;
+                cursor: not-allowed;
+                transform: none;
+                box-shadow: none;
+            }
+
+            #paypalDonationStatus {
+                margin: 0;
+                color: var(--tertiary);
+                font-size: 0.8rem;
+                line-height: 1.4;
+            }
+
             @media (prefers-reduced-motion: reduce) {
                 .button:hover {
                     transform: none;
@@ -175,9 +218,28 @@
                     and online multiplayer are open.
                 </p>
                 <p>
-                    Voluntary tip-jar support options are coming soon. Supporting ShapeKeeper never
-                    grants gameplay perks, extra points, or priority status.
+                    Voluntary support is optional. Supporting ShapeKeeper never grants gameplay
+                    perks, extra points, or priority status.
                 </p>
+
+                <form class="paypal-donation" id="paypalDonationForm" novalidate>
+                    <label for="paypalDonationAmount">
+                        Donate with PayPal (USD)
+                        <select id="paypalDonationAmount" name="amount_usd">
+                            <option value="1.00">$1</option>
+                            <option value="3.00" selected>$3</option>
+                            <option value="5.00">$5</option>
+                            <option value="10.00">$10</option>
+                        </select>
+                    </label>
+                    <button class="button" id="paypalDonationButton" type="submit" disabled>
+                        Donate with PayPal
+                    </button>
+                    <p id="paypalDonationStatus" role="status">
+                        PayPal donations are not enabled yet. The game stays free either way.
+                    </p>
+                </form>
+
                 <a class="button" href="/"> Back to the game </a>
                 <p class="note">
                     Please do not send card numbers, bank details, or passwords by email.
@@ -185,5 +247,7 @@
                 <a class="secondary" href="/">Keep playing →</a>
             </section>
         </main>
+        <script src="/config.js"></script>
+        <script src="/scripts/donation-paypal.js" defer></script>
     </body>
 </html>

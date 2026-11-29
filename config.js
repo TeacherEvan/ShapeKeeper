@@ -71,4 +71,11 @@
     if (typeof window.DONATION_URL !== 'string') {
         window.DONATION_URL = 'donate.html';
     }
+
+    // PayPal donation endpoint. MUST be a same-origin server route that creates
+    // Orders v2 sessions with the client secret kept server-side. Empty keeps
+    // the PayPal option disabled; it is never a browser-side PayPal credential.
+    if (typeof window.PAYPAL_DONATION_ENDPOINT !== 'string') {
+        window.PAYPAL_DONATION_ENDPOINT = '';
+    }
 })();

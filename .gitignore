@@ -29,6 +29,8 @@ build/
 .cache/
 playwright-report/
 test-results/
+__pycache__/
+*.pyc
 
 .env.local
 .env

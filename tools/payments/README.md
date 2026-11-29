@@ -11,7 +11,9 @@ This module provides four primitives, with no network calls and no credentials:
   `whsec_`-prefixed secret, a 180-second replay window, constant-time comparison
   and support for multiple `v1,<signature>` values.
 - `authorize_payment(...)` — fail-closed check for exact amount, currency and
-  success status. ShapeKeeper's value is currently 1800 cents / ZAR / success.
+  success status. This legacy ZAR adapter still checks 1800 cents / ZAR /
+  success; canonical pricing is now USD 1.00 in `pricing.py`, so Yoco should
+  consume `price_for("ZAR", env)` before live enablement.
 - `first_time_seen(event_id, seen_ids)` — in-memory idempotency helper.
 - `VerificationResult` — structured pass/fail with a reason code.
 
@@ -37,3 +39,33 @@ python3 -m py_compile tools/payments/yoco_adapter.py tools/payments/test_yoco_ad
 The suite was written first (RED: import failure), then implemented (GREEN).
 A mutation check that widened the replay window from 180s to 9999s made exactly
 `test_stale_timestamp_is_rejected` fail, confirming that assertion has teeth.
+
+## PayPal Orders-v2 adapter
+
+Source: `paypal_adapter.py` · Tests: `test_paypal_adapter.py`
+
+Required environment variables (names only — values stay in `.env`):
+
+- `PAYPAL_CLIENT_ID`
+- `PAYPAL_CLIENT_SECRET`
+- `PAYPAL_WEBHOOK_ID`
+- `PAYPAL_MODE` — `sandbox` (default) or `live`
+- `PAYPAL_CURRENCY` — default `USD`
+- `SHAPEKEEPER_FX_<CURRENCY>` — e.g. `SHAPEKEEPER_FX_ZAR=18.00`
+
+Canonical price is **USD 1.00** (`pricing.py`). Other currencies are derived as
+`1.00 × SHAPEKEEPER_FX_<CURRENCY>` with correct minor units, and a missing or
+invalid rate fails closed. With `PAYPAL_CURRENCY=USD` the order is exactly
+`1.00 USD`; with ZAR rate 18.00 the order is exactly `18.00 ZAR`.
+
+**Important:** the `#PayPal` block in `~/.hermes/.env` contains only
+`USERNAME`/`PASSWORD`. That is an account login pair, not REST API
+credentials, and is deliberately rejected by `PayPalConfig.from_env()`.
+OAuth client ID/secret must come from the PayPal Developer Dashboard and be
+stored as the names above.
+
+The adapter provides OAuth token acquisition, Orders-v2 create/capture,
+webhook-signature verification via PayPal's verify endpoint, and fail-closed
+exact R18/ZAR capture authorization with event-id idempotency. No network
+call occurs at import or construction; all tests use an injected fake
+transport. The paywall remains archived.
