@@ -138,9 +138,9 @@ async function mintLicence(
     const existing = await ctx.runQuery(internal.licences.getByReference, { reference });
     if (existing) {
         if (existing.status === 'revoked') {
-            return { key: existing.key, created: false, status: 'revoked' };
+            return { key: '', created: false, status: 'revoked' };
         }
-        return { key: existing.key, created: false, status: 'active' };
+        return { key: '', created: false, status: 'active' };
     }
 
     const key = makeKey();
@@ -150,9 +150,7 @@ async function mintLicence(
     // read above, but only the first key is persisted by `issue`.
     const r = (await ctx.runMutation(internal.licences.issue, {
         keyHash,
-        key,
         reference,
-        email,
         amountKobo,
     })) as { refunded?: boolean; key?: string; created?: boolean; status?: 'active' | 'revoked' };
     if (r.refunded) return { key: '', created: false, status: 'refunded' as const };
@@ -371,6 +369,25 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
 }
 const paystackWebhook = httpAction(paystackWebhookHandler);
 
+/* -------------------------------------------------------------------------- */
+/* POST /csp-report — CSP violation reporting endpoint                       */
+/* -------------------------------------------------------------------------- */
+export async function cspReportHandler(_ctx: any, request: Request): Promise<Response> {
+    if (request.method !== 'POST') {
+        return new Response('Method Not Allowed', { status: 405 });
+    }
+    try {
+        const report = await request.json();
+        // Log CSP violation to console (visible in Convex dashboard logs)
+        // In production, could also write to a dedicated cspReports table for alerting
+        console.log('[CSP Violation]', JSON.stringify(report, null, 2));
+    } catch (e) {
+        console.error('[CSP Report Parse Error]', e);
+    }
+    return new Response(null, { status: 204 });
+}
+const cspReport = httpAction(cspReportHandler);
+
 const http = httpRouter();
 http.route({ path: '/license/validate', method: 'POST', handler: validateLicense });
 http.route({ path: '/license/validate', method: 'OPTIONS', handler: httpAction(async (_ctx, req) =>
@@ -379,5 +396,6 @@ http.route({ path: '/paystack/verify', method: 'POST', handler: verifyPayment })
 http.route({ path: '/paystack/verify', method: 'OPTIONS', handler: httpAction(async (_ctx, req) =>
     new Response(null, { status: 204, headers: cors(allowedOrigin(req)) })) });
 http.route({ path: '/paystack/webhook', method: 'POST', handler: paystackWebhook });
+http.route({ path: '/csp-report', method: 'POST', handler: cspReport });
 
 export default http;

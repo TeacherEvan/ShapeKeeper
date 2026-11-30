@@ -140,12 +140,22 @@ describe('mutations/claimHostToken', () => {
     });
 
     it('rejects when the claimHostToken rate limit is exhausted', async () => {
+        // The rate limiter now hashes sessionId with a salt. Use the same hash
+        // that the implementation will compute for sessionId 's2'.
+        const salt = 'dev-only-fallback-salt-change-in-production';
+        const data = new TextEncoder().encode('rl:s2' + salt);
+        const digest = await crypto.subtle.digest('SHA-256', data);
+        const hashedSessionId = Array.from(new Uint8Array(digest))
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('');
+        const rateLimitKey = `claimHostToken:${hashedSessionId}`;
+
         const { ctx, patches } = makeCtx(
             { _id: 'r1', hostPlayerId: 's2' },
             {
                 player: { _id: 'p1', roomId: 'r1', sessionId: 's2' },
                 rateLimitRow: {
-                    key: 'claimHostToken:s2',
+                    key: rateLimitKey,
                     windowStart: Date.now(),
                     count: 4,
                 },

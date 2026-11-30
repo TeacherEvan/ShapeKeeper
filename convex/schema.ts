@@ -133,11 +133,14 @@ export default defineSchema({
     // retired without migrating the other. The key is stored internally ONLY so
     // a buyer can re-open the checkout with the same reference and see it again;
     // no public query ever reads this table.
+    // MIGRATION STEP 1 (loosen): key and email made optional for migration.
+    // MIGRATION STEP 2: Run licences.migrateKeysPublic to clear key/email fields.
+    // MIGRATION STEP 3 (tighten): Deploy schema without key/email columns.
     paystackLicences: defineTable({
         keyHash: v.string(), // SHA-256 of the licence key — the validation lookup
-        key: v.string(), // plaintext, internal-only (never exposed by a public query)
+        key: v.optional(v.string()), // plaintext, internal-only (never exposed by a public query) — optional for migration
         reference: v.string(), // Paystack transaction reference (idempotency key)
-        email: v.optional(v.string()),
+        email: v.optional(v.string()), // optional for migration
         amountKobo: v.number(),
         status: v.union(v.literal('active'), v.literal('revoked')),
         createdAt: v.number(),

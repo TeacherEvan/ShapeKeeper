@@ -3,6 +3,7 @@ import {
     validateLicenseHandler,
     verifyPaymentHandler,
     paystackWebhookHandler,
+    cspReportHandler,
 } from './http';
 
 const ALLOWED_ORIGIN = 'https://shape-keeper.vercel.app';
@@ -212,5 +213,111 @@ describe('convex/http CORS', () => {
         expect(res.status).toBe(403);
         expect(res.headers.has('Access-Control-Allow-Origin')).toBe(false);
         expect(ctx.runMutation).not.toHaveBeenCalled();
+    });
+});
+
+describe('convex/http origin check before body parse (REQ-005)', () => {
+    it('rejects disallowed origin on /license/validate without parsing large body', async () => {
+        const ctx = { runMutation: vi.fn(), runQuery: vi.fn() };
+        // Create a large body that would be expensive to parse
+        const largeBody = 'license_key=' + 'x'.repeat(5000);
+        const req = new Request('https://example.convex.site/license/validate', {
+            method: 'POST',
+            headers: {
+                origin: 'https://evil.example.com',
+                'content-type': 'application/x-www-form-urlencoded',
+            },
+            body: largeBody,
+        });
+        const res = await validateLicenseHandler(ctx, req);
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({ valid: false, reason: 'Origin not allowed' });
+        // runMutation should not be called because origin check fails first
+        expect(ctx.runMutation).not.toHaveBeenCalled();
+        expect(ctx.runQuery).not.toHaveBeenCalled();
+    });
+
+    it('rejects disallowed origin on /paystack/verify without parsing large body', async () => {
+        const ctx = { runMutation: vi.fn(), runQuery: vi.fn() };
+        // Create a large body that would be expensive to parse
+        const largeBody = JSON.stringify({ reference: 'x'.repeat(5000) });
+        const req = new Request('https://example.convex.site/paystack/verify', {
+            method: 'POST',
+            headers: {
+                origin: 'https://evil.example.com',
+                'content-type': 'application/json',
+            },
+            body: largeBody,
+        });
+        const res = await verifyPaymentHandler(ctx, req);
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({ ok: false, reason: 'Origin not allowed' });
+        // runMutation should not be called because origin check fails first
+        expect(ctx.runMutation).not.toHaveBeenCalled();
+        expect(ctx.runQuery).not.toHaveBeenCalled();
+    });
+
+    it('allows allowed origin and then parses body', async () => {
+        const ctx = { runMutation: vi.fn(async () => ({ allowed: false, remaining: 0, resetMs: 30000 })), runQuery: vi.fn() };
+        const req = new Request('https://example.convex.site/license/validate', {
+            method: 'POST',
+            headers: {
+                origin: ALLOWED_ORIGIN,
+                'content-type': 'application/x-www-form-urlencoded',
+            },
+            body: 'license_key=SK-ABCD-EFGH-JKLM-NPQR',
+        });
+        const res = await validateLicenseHandler(ctx, req);
+        // Should reach rate limiter (which denies in this mock)
+        expect(res.status).toBe(429);
+        expect(ctx.runMutation).toHaveBeenCalled();
+    });
+});
+
+describe('convex/http CSP report endpoint', () => {
+    it('returns 204 for valid CSP violation report', async () => {
+        const ctx = {};
+        const violationReport = {
+            'csp-report': {
+                'document-uri': 'https://shape-keeper.vercel.app/',
+                'referrer': '',
+                'violated-directive': 'script-src',
+                'effective-directive': 'script-src',
+                'original-policy': "default-src 'self'; script-src 'self'",
+                'blocked-uri': 'https://evil.com/script.js',
+                'line-number': 42,
+                'column-number': 10,
+                'source-file': 'https://shape-keeper.vercel.app/index.html',
+                'status-code': 200,
+                'script-sample': 'alert(1)',
+            },
+        };
+        const req = new Request('https://example.convex.site/csp-report', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(violationReport),
+        });
+        const res = await cspReportHandler(ctx, req);
+        expect(res.status).toBe(204);
+    });
+
+    it('returns 405 for non-POST requests', async () => {
+        const ctx = {};
+        const req = new Request('https://example.convex.site/csp-report', {
+            method: 'GET',
+        });
+        const res = await cspReportHandler(ctx, req);
+        expect(res.status).toBe(405);
+    });
+
+    it('returns 204 even for malformed JSON (logs error)', async () => {
+        const ctx = {};
+        const req = new Request('https://example.convex.site/csp-report', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: 'not valid json',
+        });
+        const res = await cspReportHandler(ctx, req);
+        expect(res.status).toBe(204);
     });
 });

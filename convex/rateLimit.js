@@ -10,7 +10,9 @@
  * Threat model: a hostile browser client (or a script) calls
  * mutations faster than the game allows. A simple room-level
  * counter would not stop an attacker that joins a new room each
- * time, so the bucket key is `action:sessionId`.
+ * time, so the bucket key is `action:hashed(sessionId)`.
+ * The sessionId is hashed with a server-side salt (RATE_LIMIT_SALT)
+ * to prevent bucket correlation across actions if sessionId leaks.
  *
  * The function is best-effort: a "fail open" decision is documented
  * below. The window state lives in a dedicated table (see schema.ts)
@@ -18,6 +20,30 @@
  * mutations; this avoids the lost-update race that an in-memory
  * counter would have.
  */
+
+/**
+ * Get the rate-limit salt from environment. Must be set via:
+ *   npx convex env set RATE_LIMIT_SALT <random-32-byte-hex>
+ * Returns a fallback for local development (NOT for production).
+ */
+export function getRateLimitSalt() {
+    const g = globalThis;
+    const env = g.process?.env ?? {};
+    return env.RATE_LIMIT_SALT ?? 'dev-only-fallback-salt-change-in-production';
+}
+
+/**
+ * Hash a string with SHA-256 using the rate-limit salt.
+ * Returns a 64-char hex string.
+ */
+export async function hashWithSalt(input) {
+    const salt = getRateLimitSalt();
+    const data = new TextEncoder().encode('rl:' + input + salt);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+}
 
 const DEFAULT_WINDOWS = {
     // drawLine is the hot path: at most 1 per 100 ms per sessionId
@@ -54,7 +80,8 @@ export async function checkRateLimit(ctx, action, sessionId, opts = {}) {
         return { allowed: true, remaining: 0, resetMs: 0 };
     }
     const { max, windowMs } = config;
-    const key = `${action}:${sessionId}`;
+    const hashedSessionId = await hashWithSalt(sessionId);
+    const key = `${action}:${hashedSessionId}`;
     const now = Date.now();
 
     const query = ctx.db.query('rateLimits').withIndex('by_key', (q) => q.eq('key', key));
@@ -84,10 +111,11 @@ export async function checkRateLimit(ctx, action, sessionId, opts = {}) {
         return { allowed: false, remaining: 0, resetMs };
     }
 
-    await ctx.db.patch(existing._id, { count: existing.count + 1 });
+    const newCount = existing.count + 1;
+    await ctx.db.patch(existing._id, { count: newCount });
     return {
         allowed: true,
-        remaining: max - (existing.count + 1),
+        remaining: max - newCount,
         resetMs: windowMs - elapsed,
     };
 }

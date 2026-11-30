@@ -1,5 +1,5 @@
 import { v } from 'convex/values';
-import { internalMutation, internalQuery } from './_generated/server';
+import { internalMutation, internalQuery, mutation } from './_generated/server';
 import { checkRateLimit } from './rateLimit';
 
 /**
@@ -16,9 +16,7 @@ import { checkRateLimit } from './rateLimit';
 export const issue = internalMutation({
     args: {
         keyHash: v.string(),
-        key: v.string(),
         reference: v.string(),
-        email: v.optional(v.string()),
         amountKobo: v.number(),
     },
     handler: async (ctx, args) => {
@@ -40,7 +38,7 @@ export const issue = internalMutation({
 
         if (existing) {
             return {
-                key: existing.key,
+                key: '',
                 created: false,
                 reference: args.reference,
                 status: existing.status,
@@ -49,14 +47,12 @@ export const issue = internalMutation({
 
         const id = await ctx.db.insert('paystackLicences', {
             keyHash: args.keyHash,
-            key: args.key,
             reference: args.reference,
-            email: args.email,
             amountKobo: args.amountKobo,
             status: 'active',
             createdAt: Date.now(),
         });
-        return { key: args.key, created: true, reference: args.reference, id };
+        return { key: '', created: true, reference: args.reference, id };
     },
 });
 
@@ -81,7 +77,8 @@ export const getByReference = internalQuery({
             .withIndex('by_reference', (q) => q.eq('reference', args.reference))
             .first();
         if (!row) return null;
-        return { key: row.key, status: row.status, amountKobo: row.amountKobo };
+        // Return only non-PII fields. Plaintext key and email are no longer exposed.
+        return { status: row.status, amountKobo: row.amountKobo, createdAt: row.createdAt };
     },
 });
 
@@ -132,5 +129,25 @@ export const consumeHttpRateLimit = internalMutation({
     args: { action: v.string(), key: v.string() },
     handler: async (ctx, args) => {
         return await checkRateLimit(ctx, args.action, args.key);
+    },
+});
+
+/**
+ * MIGRATION (Step 2): Clear plaintext key and email fields from all paystackLicences rows.
+ * Run via Convex dashboard or CLI after upgrading plan: npx convex run licences.migrateKeysPublic
+ * Then deploy tighten schema (Step 3) to drop the columns.
+ */
+export const migrateKeysPublic = mutation({
+    args: {},
+    handler: async (ctx, _args) => {
+        const rows = await ctx.db.query('paystackLicences').collect();
+        let cleared = 0;
+        for (const row of rows) {
+            if (row.key !== undefined || row.email !== undefined) {
+                await ctx.db.patch(row._id, { key: undefined, email: undefined });
+                cleared++;
+            }
+        }
+        return { cleared };
     },
 });

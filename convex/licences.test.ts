@@ -41,29 +41,30 @@ function makeCtx(seed: any[] = []) {
 
 const BASE = {
     keyHash: 'a'.repeat(64),
-    key: 'SK-ABCD-EFGH-JKLM-NPQR',
     reference: 'SK-abc-123',
-    email: 'buyer@example.com',
     amountKobo: 1800,
 };
 
 describe('paystack licences', () => {
-    it('issues one active licence and returns the key', async () => {
+    it('issues one active licence (key not returned, only keyHash stored)', async () => {
         const { ctx, rows } = makeCtx();
         const res = await (lic.issue as any)._handler(ctx, BASE);
         expect(res.created).toBe(true);
-        expect(res.key).toBe(BASE.key);
+        expect(res.key).toBe(''); // plaintext key no longer returned
         expect(rows).toHaveLength(1);
         expect(rows[0].status).toBe('active');
         expect(rows[0].amountKobo).toBe(1800);
+        expect(rows[0].keyHash).toBe(BASE.keyHash);
+        expect(rows[0].key).toBeUndefined();
+        expect(rows[0].email).toBeUndefined();
     });
 
     it('never mints twice for the same Paystack reference', async () => {
         const { ctx, rows } = makeCtx();
         await (lic.issue as any)._handler(ctx, BASE);
-        const second = await (lic.issue as any)._handler(ctx, { ...BASE, key: 'ANOTHER-KEY' });
+        const second = await (lic.issue as any)._handler(ctx, { ...BASE, keyHash: 'b'.repeat(64) });
         expect(second.created).toBe(false);
-        expect(second.key).toBe(BASE.key);
+        expect(second.key).toBe('');
         expect(rows).toHaveLength(1);
     });
 
@@ -77,10 +78,14 @@ describe('paystack licences', () => {
         expect(await (lic.getByHash as any)._handler(ctx, { keyHash: 'c'.repeat(64) })).toEqual({ valid: false });
     });
 
-    it('returns the original key to a returning buyer', async () => {
+    it('returns non-PII fields to a returning buyer (no key/email)', async () => {
         const { ctx } = makeCtx([{ _id: 'lic_1', ...BASE, status: 'active', createdAt: 1 }]);
         const found = await (lic.getByReference as any)._handler(ctx, { reference: BASE.reference });
-        expect(found.key).toBe(BASE.key);
+        expect(found.key).toBeUndefined();
+        expect(found.email).toBeUndefined();
+        expect(found.status).toBe('active');
+        expect(found.amountKobo).toBe(1800);
+        expect(found.createdAt).toBe(1);
         expect((await (lic.getByReference as any)._handler(ctx, { reference: 'missing' }))).toBeNull();
     });
 
