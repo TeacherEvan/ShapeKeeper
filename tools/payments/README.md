@@ -69,3 +69,19 @@ webhook-signature verification via PayPal's verify endpoint, and fail-closed
 exact R18/ZAR capture authorization with event-id idempotency. No network
 call occurs at import or construction; all tests use an injected fake
 transport. The paywall remains archived.
+
+## Wise Wisetag tip — manual only
+
+`config.js` defines `window.WISE_DONATION_URL` and `donate.html` renders a QR
+from `assets/wise-tip-qr.png` beside the PayPal option. `scripts/donation-wise.js`
+reveals the block only when the URL is `https://wise.com/pay/me/...`; a bad or
+lookalike URL hides it. Tests: `test_wise_tip.py`. Regenerate the QR after any
+URL change with `PYTHONPATH=... python3 tools/payments/generate_wise_qr.py`
+(requires `segno`); the generator refuses invalid hosts.
+
+This is deliberately **not** a payment rail. Wise payment requests have no
+webhook, no server-verifiable receipt and no amount enforcement; the sender
+pays by manual bank transfer. ShapeKeeper grants nothing for it — no unlock,
+perk, status, bonus or priority. Do not add Wise bank details, account numbers
+or other private identifiers to the repo. Keep the QR asset and the configured
+URL in sync; changing one means changing the other and re-running the suite.

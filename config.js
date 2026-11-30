@@ -78,4 +78,12 @@
     if (typeof window.PAYPAL_DONATION_ENDPOINT !== 'string') {
         window.PAYPAL_DONATION_ENDPOINT = '';
     }
+
+    // Wise Wisetag tip link — MANUAL ONLY. A sender pays by bank transfer;
+    // ShapeKeeper receives no webhook and grants nothing for it. The QR asset
+    // on donate.html matches this URL. Change both together, and keep the host
+    // wise.com so the client guard cannot be tricked into a lookalike domain.
+    if (typeof window.WISE_DONATION_URL !== 'string') {
+        window.WISE_DONATION_URL = 'https://wise.com/pay/me/ewaldtb';
+    }
 })();

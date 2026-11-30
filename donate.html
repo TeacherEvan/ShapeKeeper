@@ -200,6 +200,67 @@
                 line-height: 1.4;
             }
 
+            [hidden] {
+                display: none !important;
+            }
+
+            .tip-platforms {
+                display: grid;
+                gap: 14px;
+                margin: 22px auto 8px;
+            }
+
+            .tip-platforms .paypal-donation,
+            .wise-donation {
+                margin: 0;
+                max-width: none;
+            }
+
+            .wise-donation {
+                display: grid;
+                justify-items: center;
+                gap: 8px;
+                padding: 18px;
+                border: 1px solid var(--line);
+                border-radius: 18px;
+                background: rgba(255, 255, 255, 0.03);
+                text-align: center;
+            }
+
+            .wise-donation h2 {
+                margin: 0;
+                color: var(--ink);
+                font-size: 1rem;
+                font-weight: 700;
+            }
+
+            .wise-donation img {
+                width: min(180px, 65vw);
+                height: auto;
+                padding: 8px;
+                border-radius: 12px;
+                background: #ffffff;
+            }
+
+            .wise-link {
+                color: var(--gold-bright);
+                font-size: 0.85rem;
+                overflow-wrap: anywhere;
+            }
+
+            .tip-note {
+                margin: 0;
+                color: var(--tertiary);
+                font-size: 0.78rem;
+                line-height: 1.45;
+            }
+
+            @media (min-width: 520px) {
+                .tip-platforms {
+                    grid-template-columns: 1fr 1fr;
+                }
+            }
+
             @media (prefers-reduced-motion: reduce) {
                 .button:hover {
                     transform: none;
@@ -222,23 +283,47 @@
                     perks, extra points, or priority status.
                 </p>
 
-                <form class="paypal-donation" id="paypalDonationForm" novalidate>
-                    <label for="paypalDonationAmount">
-                        Donate with PayPal (USD)
-                        <select id="paypalDonationAmount" name="amount_usd">
-                            <option value="1.00">$1</option>
-                            <option value="3.00" selected>$3</option>
-                            <option value="5.00">$5</option>
-                            <option value="10.00">$10</option>
-                        </select>
-                    </label>
-                    <button class="button" id="paypalDonationButton" type="submit" disabled>
-                        Donate with PayPal
-                    </button>
-                    <p id="paypalDonationStatus" role="status">
-                        PayPal donations are not enabled yet. The game stays free either way.
-                    </p>
-                </form>
+                <div class="tip-platforms">
+                    <form class="paypal-donation" id="paypalDonationForm" novalidate>
+                        <label for="paypalDonationAmount">
+                            Donate with PayPal (USD)
+                            <select id="paypalDonationAmount" name="amount_usd">
+                                <option value="1.00">$1</option>
+                                <option value="3.00" selected>$3</option>
+                                <option value="5.00">$5</option>
+                                <option value="10.00">$10</option>
+                            </select>
+                        </label>
+                        <button class="button" id="paypalDonationButton" type="submit" disabled>
+                            Donate with PayPal
+                        </button>
+                        <p id="paypalDonationStatus" role="status">
+                            PayPal donations are not enabled yet. The game stays free either way.
+                        </p>
+                    </form>
+
+                    <section class="wise-donation" id="wiseDonation" aria-labelledby="wiseDonationTitle">
+                        <h2 id="wiseDonationTitle">Wise tip (manual)</h2>
+                        <img
+                            id="wiseDonationQr"
+                            src="/assets/wise-tip-qr.png"
+                            alt="Wise QR code for tipping ShapeKeeper"
+                            width="180"
+                            height="180"
+                        />
+                        <a
+                            class="wise-link"
+                            id="wiseDonationLink"
+                            href="#"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >Open Wise tip link</a>
+                        <p class="tip-note">
+                            Manual transfer via Wise. ShapeKeeper cannot verify it in-game.
+                            Gives no gameplay advantages or special standing — the game stays free.
+                        </p>
+                    </section>
+                </div>
 
                 <a class="button" href="/"> Back to the game </a>
                 <p class="note">
@@ -249,5 +334,6 @@
         </main>
         <script src="/config.js"></script>
         <script src="/scripts/donation-paypal.js" defer></script>
+        <script src="/scripts/donation-wise.js" defer></script>
     </body>
 </html>
