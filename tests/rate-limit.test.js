@@ -80,6 +80,9 @@ describe('checkRateLimit (N9 follow-up)', () => {
                 'toggleReady',
                 'updatePlayer',
                 'updateTurnDuration',
+                'claimHostToken',
+                'httpVerifyPaymentGlobal',
+                'httpValidateLicenseGlobal',
             ])
         );
     });
@@ -216,5 +219,23 @@ describe('checkRateLimit (N9 follow-up)', () => {
         const res = await pruneExpiredRateLimits(indexedCtx, now, 15 * 60 * 1000);
         expect(res.pruned).toBe(5);
         expect(deleted).toEqual(['expired_0', 'expired_1', 'expired_2', 'expired_3', 'expired_4']);
+    });
+});
+
+describe('public HTTP global backstop (SEC-01)', () => {
+    it('denies the request that exhausts the shared bucket even when every per-key bucket is fresh', async () => {
+        const ctx = makeMockCtx();
+        const max = 300; // httpVerifyPaymentGlobal.max
+        for (let i = 0; i < max; i++) {
+            const freshReference = `REF_${i}`;
+            const perKey = await checkRateLimit(ctx, 'httpVerifyPayment', freshReference);
+            expect(perKey.allowed).toBe(true);
+            const global = await checkRateLimit(ctx, 'httpVerifyPaymentGlobal', 'global');
+            expect(global.allowed).toBe(true);
+        }
+
+        const denied = await checkRateLimit(ctx, 'httpVerifyPaymentGlobal', 'global');
+        expect(denied).toMatchObject({ allowed: false, remaining: 0 });
+        expect(denied.resetMs).toBeGreaterThan(0);
     });
 });

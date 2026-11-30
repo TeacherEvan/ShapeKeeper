@@ -81,7 +81,12 @@ describe('mutations/leaveRoom', () => {
 
         const res = await (leaveRoom as any)._handler(ctx, { roomId: 'r1', sessionId: 's1' });
         expect(res).toEqual({ success: true });
-        expect(db.patch).toHaveBeenCalledWith('r1', expect.objectContaining({ hostPlayerId: 's2' }));
+        // The promoted host has no token yet; leaveRoom must clear the old
+        // hash so claimHostToken can bootstrap a fresh one (SEC-03 P1).
+        expect(db.patch).toHaveBeenCalledWith(
+            'r1',
+            expect.objectContaining({ hostPlayerId: 's2', hostTokenHash: undefined })
+        );
         expect(db.patch).toHaveBeenCalledWith('p2', { playerIndex: 0 });
         expect(db.patch).toHaveBeenCalledWith('p3', { playerIndex: 1 });
     });

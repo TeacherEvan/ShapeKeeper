@@ -46,12 +46,19 @@ export const ANIMALS = [
  * and never persisted in env, config, or any static file.
  */
 function cryptoRandomIndex(max: number): number {
-    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-        const buf = new Uint32Array(1);
-        crypto.getRandomValues(buf);
-        return buf[0] % max;
+    if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+        throw new Error('crypto.getRandomValues unavailable; cannot generate a secure passcode.');
     }
-    return Math.floor(Math.random() * max);
+    // Rejection sampling: drop the incomplete top block of 2^32 so every
+    // index in [0, max) is equally likely (plain `% max` is biased).
+    const limit = Math.floor(0x100000000 / max) * max;
+    const buf = new Uint32Array(1);
+    let value: number;
+    do {
+        crypto.getRandomValues(buf);
+        value = buf[0];
+    } while (value >= limit);
+    return value % max;
 }
 
 export function generateSillyPasscode(): string {

@@ -113,6 +113,11 @@ export class LiveLobbyManager {
     /**
      * Build the invite URL for the current lobby. Safe to call before the room
      * is fully set up — returns null when roomCode is missing.
+     *
+     * The private-lobby passcode is deliberately NOT included in invite links:
+     * it is a capability token and must not leak into clipboard/history/referrers.
+     * The join flow prompts for it separately when a room requires one.
+     *
      * @param {object} [opts]
      * @param {string} [opts.base] Override the base URL (defaults to window.location.origin).
      * @returns {string|null}
@@ -122,7 +127,6 @@ export class LiveLobbyManager {
         const origin = base || (typeof window !== 'undefined' ? window.location.origin : '');
         if (!origin) return null;
         const params = new URLSearchParams({ join: this.roomCode });
-        if (this.passcode) params.set('passcode', this.passcode);
         return `${origin.replace(/\/$/, '')}/?${params.toString()}`;
     }
 

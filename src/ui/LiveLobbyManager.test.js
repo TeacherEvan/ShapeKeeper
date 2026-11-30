@@ -140,6 +140,16 @@ describe('LiveLobbyManager — buildInviteUrl', () => {
         const url = m.buildInviteUrl({ base: 'https://example.com/' });
         expect(url).toBe('https://example.com/?join=ABC123');
     });
+
+    it('never includes the private-lobby passcode in the invite URL (SEC-07)', () => {
+        const m = new LiveLobbyManager();
+        m.roomCode = 'ABC123';
+        m.passcode = 'EasterPig';
+        const url = m.buildInviteUrl({ base: 'https://example.com' });
+        expect(url).toContain('join=ABC123');
+        expect(url).not.toContain('EasterPig');
+        expect(url).not.toContain('passcode=');
+    });
 });
 
 describe('LiveLobbyManager — canStartGame', () => {

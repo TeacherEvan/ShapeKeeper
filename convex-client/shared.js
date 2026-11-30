@@ -75,7 +75,7 @@
             }
 
             setConnectionState('connected');
-            console.log('[Convex] Client initialized with session:', state.sessionId);
+            console.log('[Convex] Client initialized');
             return state.convexClient;
         } catch (error) {
             console.error('[Convex] Failed to initialize client:', error);

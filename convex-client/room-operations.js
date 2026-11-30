@@ -140,9 +140,51 @@
         );
     }
 
+    /**
+     * One-time bootstrap after an in-lobby host transfer. `leaveRoom`
+     * clears the departed host's token hash, so the promoted player has no
+     * token yet and cannot pass the token-gated host mutations.
+     *
+     * Idempotent: a token already cached in this tab (from createRoom or an
+     * earlier claim, including a fire-and-forget promotion claim) is
+     * authoritative, so we skip the network round trip entirely.
+     */
+    async function claimHostToken() {
+        if (!shared.state.currentRoomId) {
+            return { error: 'Not in a room' };
+        }
+        const roomId = shared.state.currentRoomId;
+        const existing = getHostToken(roomId);
+        if (typeof existing === 'string' && existing.length > 0) {
+            return { hostToken: existing };
+        }
+
+        const result = await shared.runMutation(
+            shared.api.rooms.claimHostToken,
+            {
+                roomId,
+                sessionId: shared.getSessionId(),
+            },
+            'claiming host token'
+        );
+        if (result && typeof result.hostToken === 'string' && result.hostToken) {
+            stashHostToken(roomId, result.hostToken);
+        }
+        // runMutation folds thrown errors into `{ error }`. 'Host token
+        // already issued' means a token exists server-side but this tab never
+        // cached it: that is not a failure here, the host-gated wrappers
+        // deliberately let it through and fall back to the legacy path.
+        return result;
+    }
+
     async function updateGridSize(gridSize) {
         if (!shared.state.currentRoomId) {
             return { error: 'Not in a room' };
+        }
+
+        const claim = await claimHostToken();
+        if (claim?.error && claim.error !== 'Host token already issued') {
+            return claim;
         }
 
         return shared.runMutation(
@@ -168,6 +210,11 @@
                 : 0;
         const turnDurationSeconds = Math.round(normalizedMs / 1000);
 
+        const claim = await claimHostToken();
+        if (claim?.error && claim.error !== 'Host token already issued') {
+            return claim;
+        }
+
         return shared.runMutation(
             shared.api.rooms.updateTurnDuration,
             {
@@ -184,6 +231,11 @@
     async function startGame(_roomId) {
         if (!shared.state.currentRoomId) {
             return { error: 'Not in a room' };
+        }
+
+        const claim = await claimHostToken();
+        if (claim?.error && claim.error !== 'Host token already issued') {
+            return claim;
         }
 
         return shared.runMutation(
@@ -229,6 +281,7 @@
         getRoomState,
         joinRoom,
         leaveRoom,
+        claimHostToken,
         startGame,
         toggleReady,
         updateGridSize,

@@ -12,6 +12,12 @@ let turnClockController = null;
 let turnClockGame = null;
 let announcedRematchVote = false;
 
+// A promoted host has no hostToken yet (leaveRoom clears the departed
+// host's token hash). Bootstrap one once per room — the mutation is
+// one-shot and refuses if a token already exists, so this is safe even for
+// the original host, but we avoid a redundant round-trip per snapshot.
+const hostTokenClaimAttempted = new Set();
+
 export function resetTurnClockController() {
     turnClockController?.clear();
     turnClockController = null;
@@ -94,6 +100,28 @@ export function handleRoomStateUpdate(roomState, deps) {
               );
     const previousGameIsHost = game?.isMultiplayer ? game.isHost : null;
     lobbyManager.isHost = nextIsHost;
+
+    // SEC-03 follow-up: a host promoted by `leaveRoom` has no token. Claim
+    // one before any host-gated mutation can be called (notably after the
+    // legacy cutover, where sessionId alone is no longer sufficient).
+    const roomKey = effectiveRoomState._id;
+    if (nextIsHost && roomKey && !hostTokenClaimAttempted.has(roomKey)) {
+        Promise.resolve(window.ShapeKeeperConvex?.claimHostToken?.())
+            .then((result) => {
+                // A token means success; so does "already issued", which means
+                // one exists. Only then stop retrying for this room.
+                const claimed =
+                    typeof result?.hostToken === 'string' && result.hostToken.length > 0;
+                const alreadyIssued = result?.error === 'Host token already issued';
+                if (claimed || alreadyIssued) {
+                    hostTokenClaimAttempted.add(roomKey);
+                }
+            })
+            .catch(() => {
+                // Best effort: a failed claim leaves the room unmarked so a
+                // later snapshot can retry it.
+            });
+    }
 
     lobbyManager.myPlayerId = myPlayer?._id || null;
     lobbyManager.isReady = myPlayer?.isReady || false;

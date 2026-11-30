@@ -9,13 +9,21 @@ export const DEFAULT_COLORS = [
   '#EC4899', // Magenta Pink
 ];
 
-export function generateRoomCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 6; i++) {
-    code += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return code;
+export const MAX_PLAYER_NAME_LENGTH = 24;
+
+/**
+ * Trims and caps a client-supplied player name before it is persisted or
+ * broadcast. Non-strings and blank names fall back to the caller's default.
+ */
+export function sanitizePlayerName(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim().slice(0, MAX_PLAYER_NAME_LENGTH);
+  return trimmed || fallback;
+}
+
+/** Accepts only a strict 6-digit hex CSS color (e.g. '#FF5C5C'). */
+export function isValidPlayerColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9A-Fa-f]{6}$/.test(value);
 }
 
 export async function getHostTokenHash(token: string): Promise<string> {

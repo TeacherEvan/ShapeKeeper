@@ -15,14 +15,24 @@
  *
  * Legacy rooms (created before this deploy) have no hostTokenHash on the
  * room row. The isAuthorisedHost helper falls back to the previous
- * sessionId-only check for those rooms, so the deploy does not break
- * in-flight games. New rooms always have a hostTokenHash and require the
- * token.
+ * sessionId-only check for those rooms UNTIL LEGACY_HOST_AUTH_CUTOVER_MS,
+ * so the deploy does not break in-flight games. New rooms always have a
+ * hostTokenHash and require the token. The fallback is time-bounded because
+ * a sessionId is explicitly not a secret: leaving it open forever would make
+ * every legacy room permanently impersonatable by anyone who learns one.
  *
  * @module convex/auth/token
  */
 
 const TOKEN_BYTES = 32; // 256 bits of entropy
+
+/**
+ * After this instant, rooms without a hostTokenHash are no longer authorised
+ * by sessionId alone. Set far enough in the future to let in-flight games
+ * finish; lower it (or backfill hostTokenHash) once production legacy rooms
+ * are migrated. Security audit SEC-03, 2026-11-30.
+ */
+export const LEGACY_HOST_AUTH_CUTOVER_MS = Date.parse('2027-01-01T00:00:00Z');
 
 /**
  * Generate a cryptographically-random host token. Returns a 64-char hex
@@ -104,8 +114,10 @@ export function isAuthorisedHost(room, sessionId, presentedTokenHash) {
         }
         return timingSafeEqual(presentedTokenHash, room.hostTokenHash);
     }
-    // Legacy room: no token recorded. sessionId match is sufficient.
-    return true;
+    // Legacy room: no token recorded. sessionId match is sufficient ONLY
+    // inside the grandfather window. A sessionId is not a secret, so the
+    // fallback must expire rather than become a permanent auth bypass.
+    return Date.now() < LEGACY_HOST_AUTH_CUTOVER_MS;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { httpRouter } from 'convex/server';
 import { httpAction } from './_generated/server';
 import { internal } from './_generated/api';
-import { ALLOWED_ORIGINS, isAllowedOrigin, paymentMatchesOrder, timingSafeHexEqual } from './paystackAuth';
+import { isAllowedOrigin, paymentMatchesOrder, timingSafeHexEqual } from './paystackAuth';
 
 /**
  * Public HTTP surface for Paystack unlock licences.
@@ -28,12 +28,54 @@ const EXPECTED_KOBO = (): number | null => {
 const MAX_VERIFY_BODY_BYTES = 4096;
 const MAX_WEBHOOK_BODY_BYTES = 65536;
 
-function clientIpKey(request: Request): string {
-    const cfIp = request.headers.get('cf-connecting-ip');
-    if (cfIp && cfIp.trim()) return cfIp.trim().slice(0, 64);
-    const xff = request.headers.get('x-forwarded-for');
-    if (xff && xff.trim()) return xff.split(',')[0].trim().slice(0, 64);
-    return 'unknown';
+/**
+ * Public endpoints have no authenticated caller, so bucket on a field read
+ * from the parsed request body rather than on proxy headers, which any HTTP
+ * client can spoof and rotate to escape a bucket. Missing values all land in
+ * one fixed fallback bucket instead of minting a fresh key per request.
+ */
+async function publicRateLimitKey(value: unknown): Promise<string> {
+    const raw = typeof value === 'string' && value.trim() ? value.trim() : 'pubkey:anonymous';
+    return sha256Hex(raw);
+}
+
+/**
+ * Consume both the per-key bucket and a caller-independent global bucket.
+ * The global bucket is the real backstop: because these endpoints have no
+ * authenticated caller, a hostile client can rotate `reference` /
+ * `license_key` to escape any identity-derived bucket, but it cannot rotate
+ * away from the shared cap on total Paystack fetches / licence lookups.
+ */
+async function consumePublicRateLimits(
+    ctx: any,
+    action: 'httpVerifyPayment' | 'httpValidateLicense',
+    value: string,
+    origin: string,
+    body: Record<string, unknown>
+): Promise<Response | null> {
+    if (typeof ctx.runMutation !== 'function') return null;
+    const checks = [
+        { action, key: await publicRateLimitKey(value) },
+        { action: `${action}Global`, key: 'global' },
+    ];
+    for (const check of checks) {
+        const rl = (await ctx.runMutation(internal.licences.consumeHttpRateLimit, check)) as {
+            allowed: boolean;
+            resetMs?: number;
+        } | null;
+        if (rl && !rl.allowed) {
+            const retryAfter = String(Math.max(1, Math.ceil((rl.resetMs ?? 60000) / 1000)));
+            return new Response(JSON.stringify({ ...body, reason: 'Too many requests' }), {
+                status: 429,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Retry-After': retryAfter,
+                    ...cors(origin),
+                },
+            });
+        }
+    }
+    return null;
 }
 // Amount alone is not enough: 1800 kobo and 1800 subunits of a cheaper currency
 // are very different prices. Both server paths must check the currency too.
@@ -48,8 +90,9 @@ function allowedOrigin(request: Request): string | null {
 
 function cors(origin: string | null): Record<string, string> {
     return {
-        // Never emit a wildcard: denied requests fall back to the first explicit origin.
-        'Access-Control-Allow-Origin': origin ?? ALLOWED_ORIGINS[0],
+        // Denied requests get no ACAO header at all — never a wildcard and
+        // never an unrelated allowlisted origin.
+        ...(origin ? { 'Access-Control-Allow-Origin': origin } : {}),
         'Access-Control-Allow-Methods': 'POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type, x-paystack-signature',
         Vary: 'Origin',
@@ -72,6 +115,7 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
+const LICENSE_KEY_SHAPE = /^SK-[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/;
 function makeKey(): string {
     const random = new Uint32Array(16);
     crypto.getRandomValues(random);
@@ -126,24 +170,8 @@ export async function validateLicenseHandler(ctx: any, request: Request): Promis
     const origin = allowedOrigin(request);
     if (!origin) return json({ valid: false, reason: 'Origin not allowed' }, 403, null);
 
-    if (typeof ctx.runMutation === 'function') {
-        const rl = (await ctx.runMutation(internal.licences.consumeHttpRateLimit, {
-            action: 'httpValidateLicense',
-            key: clientIpKey(request),
-        })) as { allowed: boolean; resetMs?: number };
-        if (rl && !rl.allowed) {
-            const retryAfter = String(Math.max(1, Math.ceil((rl.resetMs ?? 60000) / 1000)));
-            return new Response(JSON.stringify({ valid: false, reason: 'Too many requests' }), {
-                status: 429,
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Retry-After': retryAfter,
-                    ...cors(origin),
-                },
-            });
-        }
-    }
-
+    // Read and cap the body before consuming a rate-limit token so the bucket
+    // key can come from the parsed license_key, not from spoofable headers.
     let key = '';
     try {
         const body = await request.text();
@@ -160,7 +188,23 @@ export async function validateLicenseHandler(ctx: any, request: Request): Promis
     } catch {
         return json({ valid: false, reason: 'Malformed request' }, 400, origin);
     }
-    if (!key) return json({ valid: false, reason: 'Enter the key from your receipt' }, 400, origin);
+
+    // Reject structurally invalid input BEFORE consuming rate-limit quota,
+    // so a flood of junk cannot exhaust the shared backstop for real users.
+    // makeKey() emits SK-XXXX-XXXX-XXXX-XXXX over KEY_ALPHABET; anything else
+    // is junk and must never spend the shared httpValidateLicenseGlobal bucket.
+    if (!LICENSE_KEY_SHAPE.test(key)) {
+        return json({ valid: false, reason: 'Enter the key from your receipt' }, 400, origin);
+    }
+
+    const limited = await consumePublicRateLimits(
+        ctx,
+        'httpValidateLicense',
+        key,
+        origin,
+        { valid: false }
+    );
+    if (limited) return limited;
 
     const result = await ctx.runQuery(internal.licences.getByHash, {
         keyHash: await sha256Hex(key),
@@ -176,24 +220,8 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
     const origin = allowedOrigin(request);
     if (!origin) return json({ ok: false, reason: 'Origin not allowed' }, 403, null);
 
-    if (typeof ctx.runMutation === 'function') {
-        const rl = (await ctx.runMutation(internal.licences.consumeHttpRateLimit, {
-            action: 'httpVerifyPayment',
-            key: clientIpKey(request),
-        })) as { allowed: boolean; resetMs?: number };
-        if (rl && !rl.allowed) {
-            const retryAfter = String(Math.max(1, Math.ceil((rl.resetMs ?? 60000) / 1000)));
-            return new Response(JSON.stringify({ ok: false, reason: 'Too many requests' }), {
-                status: 429,
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Retry-After': retryAfter,
-                    ...cors(origin),
-                },
-            });
-        }
-    }
-
+    // Parse and size-cap first: the rate-limit bucket is keyed by the parsed
+    // reference, never by caller-controlled proxy headers.
     let reference = '';
     try {
         const rawBody = await request.text();
@@ -205,9 +233,20 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
     } catch {
         return json({ ok: false, reason: 'Malformed request' }, 400, origin);
     }
+
+    // Validate shape first: junk requests must not spend the shared quota.
     if (!reference || !/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
         return json({ ok: false, reason: 'Invalid payment reference' }, 400, origin);
     }
+
+    const limited = await consumePublicRateLimits(
+        ctx,
+        'httpVerifyPayment',
+        reference,
+        origin,
+        { ok: false }
+    );
+    if (limited) return limited;
 
     const expectedKobo = EXPECTED_KOBO();
     if (expectedKobo === null) {

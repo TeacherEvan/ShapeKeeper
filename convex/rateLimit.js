@@ -35,8 +35,15 @@ const DEFAULT_WINDOWS = {
     updatePlayer: { max: 10, windowMs: 5000 },
     updateTurnDuration: { max: 6, windowMs: 5000 },
     startGame: { max: 6, windowMs: 10000 },
+    claimHostToken: { max: 4, windowMs: 60000 },
     httpVerifyPayment: { max: 10, windowMs: 60000 },
     httpValidateLicense: { max: 20, windowMs: 60000 },
+    // Caller-independent backstops. The per-key buckets above cannot stop an
+    // anonymous client rotating `reference` / `license_key` to mint fresh
+    // keys, so one shared bucket per endpoint caps total outbound Paystack
+    // fetches and licence lookups regardless of rotation.
+    httpVerifyPaymentGlobal: { max: 300, windowMs: 60000 },
+    httpValidateLicenseGlobal: { max: 600, windowMs: 60000 },
 };
 
 export async function checkRateLimit(ctx, action, sessionId, opts = {}) {

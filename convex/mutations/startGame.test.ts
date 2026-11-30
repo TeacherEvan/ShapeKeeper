@@ -126,4 +126,21 @@ describe('mutations/startGame', () => {
         });
         expect(badToken).toEqual({ error: 'Invalid host token' });
     });
+
+    it('rejects a legacy room after the cutover even with a matching sessionId (SEC-03)', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2027-02-01T00:00:00Z'));
+            const room = { _id: 'r1', hostPlayerId: 'host', status: 'lobby', turnDurationMs: 15000 };
+            const db = makeDb({ room, players: [{ isReady: true }, { isReady: true }] });
+            const res = await (startGame as any)._handler(
+                { db, scheduler: { runAt: vi.fn() } },
+                { roomId: 'r1', sessionId: 'host' }
+            );
+            expect(res).toEqual({ error: 'Only the host can start the game' });
+            expect(db.patch).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

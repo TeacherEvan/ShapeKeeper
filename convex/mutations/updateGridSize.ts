@@ -13,15 +13,18 @@ export const updateGridSize = mutation({
         const room = await ctx.db.get(args.roomId);
         if (!room) return { error: 'Room not found' };
 
-        // Verify host authorization (sessionId + constant-time hostTokenHash)
+        // Route through the shared helper so the legacy-room cutover (SEC-03)
+        // applies here; keep the existing error strings for new-scheme rooms.
         if (room.hostPlayerId !== args.sessionId) {
             return { error: 'Only host can update grid size' };
         }
-        if (room.hostTokenHash) {
-            if (!args.hostToken) return { error: 'Host token required' };
-            if (!(await isAuthorisedHostAsync(room, args.sessionId, args.hostToken))) {
-                return { error: 'Invalid host token' };
-            }
+        if (room.hostTokenHash && !args.hostToken) {
+            return { error: 'Host token required' };
+        }
+        if (!(await isAuthorisedHostAsync(room, args.sessionId, args.hostToken))) {
+            return {
+                error: room.hostTokenHash ? 'Invalid host token' : 'Only host can update grid size',
+            };
         }
 
         if (room.status !== 'lobby') return { error: 'Cannot change grid size after game started' };

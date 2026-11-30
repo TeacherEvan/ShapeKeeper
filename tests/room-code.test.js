@@ -58,15 +58,14 @@ describe('generateSecureRoomCode', () => {
         }
     });
 
-    it('falls back to Math.random when crypto.getRandomValues is unavailable', () => {
+    it('fails closed when crypto.getRandomValues is unavailable (SEC-05)', () => {
         const original = globalThis.crypto;
-        // Strip the Web Crypto API. The fallback path must still produce a
-        // valid code (and must NOT throw).
+        // Strip the Web Crypto API. A predictable room code is a security
+        // defect, so the secure generator must throw rather than fall back.
         // @ts-expect-error -- intentionally mutate the global for the test
         delete globalThis.crypto;
         try {
-            const code = generateSecureRoomCode();
-            expect(code).toHaveLength(ROOM_CODE_LENGTH);
+            expect(() => generateSecureRoomCode()).toThrow(/crypto.getRandomValues unavailable/);
         } finally {
             // Restore so later tests in the same file aren't affected.
             // @ts-expect-error -- restore

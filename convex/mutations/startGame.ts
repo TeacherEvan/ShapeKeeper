@@ -1,8 +1,7 @@
 import { v } from 'convex/values';
 import { mutation } from '../_generated/server';
 import { armTurnTimer } from '../games/turnTimer';
-import { getHostTokenHash } from '../utils/roomUtils';
-import { timingSafeEqual } from '../auth/token';
+import { isAuthorisedHostAsync } from '../auth/token';
 import { checkRateLimit } from '../rateLimit';
 
 // Start the game (host only). Arms the first turn's countdown via armTurnTimer.
@@ -18,12 +17,21 @@ export const startGame = mutation({
 
         const room = await ctx.db.get(args.roomId);
         if (!room) return { error: 'Room not found' };
-        if (room.hostPlayerId !== args.sessionId) return { error: 'Only the host can start the game' };
-
-        if (room.hostTokenHash) {
-            if (!args.hostToken) return { error: 'Host token required' };
-            const providedHash = await getHostTokenHash(args.hostToken);
-            if (!timingSafeEqual(providedHash, room.hostTokenHash)) return { error: 'Invalid host token' };
+        // Route through the single shared helper so the legacy-room cutover
+        // (SEC-03) applies here too. Preserve the specific error strings for
+        // new-scheme rooms while giving legacy rooms a generic denial.
+        if (room.hostPlayerId !== args.sessionId) {
+            return { error: 'Only the host can start the game' };
+        }
+        if (room.hostTokenHash && !args.hostToken) {
+            return { error: 'Host token required' };
+        }
+        if (!(await isAuthorisedHostAsync(room, args.sessionId, args.hostToken))) {
+            return {
+                error: room.hostTokenHash
+                    ? 'Invalid host token'
+                    : 'Only the host can start the game',
+            };
         }
 
         if (room.status !== 'lobby') return { error: 'Game already started' };

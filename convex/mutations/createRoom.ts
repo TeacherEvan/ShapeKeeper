@@ -1,6 +1,6 @@
 import { v } from 'convex/values';
 import { mutation } from '../_generated/server';
-import { DEFAULT_COLORS, getHostTokenHash } from '../utils/roomUtils';
+import { DEFAULT_COLORS, getHostTokenHash, sanitizePlayerName } from '../utils/roomUtils';
 import { generateSecureRoomCode, generateSillyPasscode } from '../rooms/shared';
 import { DEFAULT_TURN_DURATION_MS } from '../games/turnTimer';
 import { checkRateLimit } from '../rateLimit';
@@ -21,7 +21,7 @@ export const createRoom = mutation({
     if (!Number.isInteger(args.gridSize) || args.gridSize < 3 || args.gridSize > 30) {
       return { error: 'Invalid grid size' };
     }
-    const sanitizedName = String(args.playerName ?? '').trim().slice(0, 24) || 'Host';
+    const sanitizedName = sanitizePlayerName(args.playerName, 'Host');
 
     // Generate unique room code with bounded collision retries
     let roomCode = generateSecureRoomCode();

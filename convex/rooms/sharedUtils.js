@@ -18,11 +18,10 @@ export function generateRoomCode(random = Math.random) {
 // only if the runtime is somehow missing the Web Crypto API, which would be
 // a misconfiguration — log loud so it surfaces in monitoring.
 export function generateSecureRoomCode() {
+    // Fail closed: a predictable room code lets an attacker guess a lobby
+    // identifier. Never degrade to Math.random on a misconfigured runtime.
     if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
-        console.error(
-            '[generateSecureRoomCode] crypto.getRandomValues unavailable; falling back to Math.random. Investigate the Convex runtime.'
-        );
-        return generateRoomCode(Math.random);
+        throw new Error('crypto.getRandomValues unavailable; cannot generate a secure room code.');
     }
     return generateRoomCode(() => {
         // 32 bits of entropy is far more than the 32^6 = ~30-bit code
