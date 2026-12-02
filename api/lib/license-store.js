@@ -1,10 +1,15 @@
 // Shared license store with Vercel KV + in-memory fallback
 // Works in serverless functions - persists across cold starts when KV configured
 
+import { sha256Hex, makeKey, keyHash } from './crypto.js';
+import { paymentMatchesOrder, EXPECTED_KOBO, EXPECTED_CURRENCY } from './payment.js';
+import { logger } from './logger.js';
+
 // Lazy KV initialization - checked on first use
 let kv = null;
 let kvAvailable = false;
 let kvChecked = false;
+let kvFallbackLogged = false;
 
 async function ensureKv() {
   if (kvChecked) return;
@@ -14,8 +19,14 @@ async function ensureKv() {
     kv = kvModule.kv;
     // Test if KV is configured by checking env vars
     kvAvailable = !!(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN);
-  } catch {
+    if (kvAvailable) {
+      logger.info('Vercel KV initialized', { configured: true });
+    } else {
+      logger.warn('Vercel KV not configured (missing KV_REST_API_URL/TOKEN), using in-memory fallback');
+    }
+  } catch (err) {
     kvAvailable = false;
+    logger.warn('Vercel KV import failed, using in-memory fallback', { error: err.message });
   }
 }
 
@@ -29,48 +40,18 @@ const REF_PREFIX = 'sk:ref:';
 const REFUNDED_PREFIX = 'sk:refunded:';
 const RATE_PREFIX = 'sk:rate:';
 
-const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const LICENSE_KEY_SHAPE = /^SK-[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/;
-
-export const EXPECTED_KOBO = 1800;
-export const EXPECTED_CURRENCY = 'ZAR';
-
-export function paymentMatchesOrder(data, expectedKobo, expectedCurrency) {
-  if (!data || data.status !== 'success') return false;
-  if (Number(data.amount) !== expectedKobo) return false;
-  if (String(data.currency).toUpperCase() !== expectedCurrency) return false;
-  return true;
-}
-
-async function sha256Hex(text) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(text);
-  const buf = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(buf))
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-function makeKey() {
-  const random = new Uint32Array(16);
-  crypto.getRandomValues(random);
-  let raw = '';
-  for (const n of random) raw += KEY_ALPHABET[n % KEY_ALPHABET.length];
-  const groups = [raw.slice(0, 4), raw.slice(4, 8), raw.slice(8, 12), raw.slice(12, 16)];
-  return `SK-${groups.join('-')}`;
-}
-
-function keyHash(key) {
-  return sha256Hex(key);
-}
 
 async function kvGet(key) {
   await ensureKv();
   if (kvAvailable && kv) {
     try {
       return await kv.get(key);
-    } catch {
-      // Fall through to memory
+    } catch (err) {
+      if (!kvFallbackLogged) {
+        logger.warn('KV get failed, falling back to memory', { error: err.message, key });
+        kvFallbackLogged = true;
+      }
     }
   }
   return memoryLicences.get(key) || memoryRefs.get(key) || (memoryRefunded.has(key) ? true : undefined);
@@ -82,8 +63,11 @@ async function kvSet(key, value) {
     try {
       await kv.set(key, value);
       return;
-    } catch {
-      // Fall through to memory
+    } catch (err) {
+      if (!kvFallbackLogged) {
+        logger.warn('KV set failed, falling back to memory', { error: err.message, key });
+        kvFallbackLogged = true;
+      }
     }
   }
   if (key.startsWith(REFUNDED_PREFIX)) {
@@ -106,10 +90,10 @@ export async function mintLicence(reference, email, amountKobo) {
     return { key: existing.key, created: false, status: 'active' };
   }
 
-  const key = makeKey();
-  const kHash = await keyHash(key);
+  const newKey = makeKey();
+  const kHash = await keyHash(newKey);
   const licence = {
-    key,
+    key: newKey,
     keyHash: kHash,
     reference,
     email,
@@ -123,7 +107,8 @@ export async function mintLicence(reference, email, amountKobo) {
     kvSet(`${REF_PREFIX}${reference}`, kHash),
   ]);
 
-  return { key, created: true, status: 'active' };
+  logger.info('Licence minted', { reference, key: newKey, created: true });
+  return { key: newKey, created: true, status: 'active' };
 }
 
 export async function getLicenceByKey(key) {
@@ -140,11 +125,13 @@ export async function revokeLicence(key, reason) {
   licence.revokedAt = Date.now();
   licence.revokedReason = reason;
   await kvSet(`${KEY_PREFIX}${kHash}`, licence);
+  logger.warn('Licence revoked', { key, reason });
   return true;
 }
 
 export async function markRefunded(reference) {
   await kvSet(`${REFUNDED_PREFIX}${reference}`, true);
+  logger.warn('Reference marked refunded', { reference });
 }
 
 export async function isRefunded(reference) {
@@ -152,6 +139,7 @@ export async function isRefunded(reference) {
 }
 
 // Simple in-memory rate limit (per deployment instance)
+// TODO: Use Vercel KV for distributed limiting (P2)
 const rateLimitMap = new Map();
 const RATE_WINDOW_MS = 60_000; // 1 minute
 const RATE_MAX = 30; // 30 requests/min per IP
@@ -176,4 +164,4 @@ export function checkRateLimit(ip, max = RATE_MAX, windowMs = RATE_WINDOW_MS) {
   };
 }
 
-export { KEY_ALPHABET, LICENSE_KEY_SHAPE, sha256Hex, makeKey, keyHash };
+export { LICENSE_KEY_SHAPE, sha256Hex, makeKey, keyHash, paymentMatchesOrder, EXPECTED_KOBO, EXPECTED_CURRENCY };
