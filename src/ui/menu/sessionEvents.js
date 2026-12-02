@@ -13,7 +13,7 @@ import { buildLocalGameFromConfig, getLastLocalConfig } from './localSetupEvents
 import { showScreen } from '../ScreenTransition.js';
 import { showToast } from '../Toast.js';
 
-import { maybeShowDonationPrompt } from '../DonationPrompt.js';
+import { maybeShowOzowDonationPrompt, handleOzowReturn } from '../OzowDonation.js';
 import { renderLevelsGrid, startLevelMatch } from '../LevelsScreen.js';
 import { hideGameOverSplash } from '../../../ui-manager/celebrations.js';
 
@@ -143,7 +143,7 @@ export function bindSessionEvents(deps) {
                 const playAgainBtn = document.getElementById('playAgain');
                 if (playAgainBtn) playAgainBtn.disabled = true;
                 try {
-                    await maybeShowDonationPrompt({
+                    await maybeShowOzowDonationPrompt({
                         level: game.currentLevel,
                         soundManager: game.soundManager,
                     });

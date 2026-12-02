@@ -142,4 +142,65 @@ export default defineSchema({
         .index('by_license_hash', ['licenseKeyHash'])
         .index('by_order', ['orderId'])
         .index('by_status', ['status']),
+
+    // Ozow Instant EFT payments. Separate from Lemon Squeezy because the flow
+    // is bank-to-bank with no licence keys. The Ozow transaction id is the
+    // authoritative reference. We store the raw request hash for idempotency.
+    ozowPayments: defineTable({
+        transactionId: v.string(), // Ozow's unique transaction identifier
+        payId: v.string(), // Ozow's payId (merchant reference)
+        amountCents: v.number(), // Amount in ZAR cents
+        currency: v.string(), // "ZAR"
+        status: v.union(
+            v.literal('pending'),
+            v.literal('completed'),
+            v.literal('failed'),
+            v.literal('cancelled')
+        ),
+        paymentMethod: v.optional(v.string()), // "EFT", "PayShap", etc.
+        bankName: v.optional(v.string()), // "Capitec", "Standard Bank", etc.
+        customerEmail: v.optional(v.string()),
+        customerName: v.optional(v.string()),
+        game: v.string(), // "shapekeeper", "devils-delight", etc.
+        productId: v.string(), // Internal product identifier
+        testMode: v.optional(v.boolean()),
+        rawRequestHash: v.string(), // SHA-256 of raw webhook body for idempotency
+        createdAt: v.number(),
+        completedAt: v.optional(v.number()),
+    })
+        .index('by_transaction', ['transactionId'])
+        .index('by_pay_id', ['payId'])
+        .index('by_status', ['status'])
+        .index('by_raw_hash', ['rawRequestHash']),
+
+    // PayPal Orders v2 payments. Separate because the flow uses PayPal's
+    // REST API and webhooks. The PayPal order ID is the authoritative reference.
+    paypalPayments: defineTable({
+        orderId: v.string(), // Internal order ID (UUID)
+        paypalOrderId: v.string(), // PayPal's order ID
+        amountCents: v.number(), // Amount in settlement currency cents (USD)
+        currency: v.string(), // Settlement currency (e.g., "USD")
+        displayAmountCents: v.optional(v.number()), // Display amount in display currency cents
+        displayCurrency: v.optional(v.string()), // Display currency (e.g., "ZAR")
+        status: v.union(
+            v.literal('pending'),
+            v.literal('approved'),
+            v.literal('completed'),
+            v.literal('failed'),
+            v.literal('cancelled')
+        ),
+        paymentMethod: v.optional(v.string()), // "paypal", "card", etc.
+        payerEmail: v.optional(v.string()),
+        payerName: v.optional(v.string()),
+        game: v.string(), // "shapekeeper", "devils-delight", etc.
+        productId: v.string(), // Internal product identifier
+        testMode: v.optional(v.boolean()),
+        rawRequestHash: v.optional(v.string()), // SHA-256 of raw webhook body for idempotency
+        createdAt: v.number(),
+        completedAt: v.optional(v.number()),
+    })
+        .index('by_paypal_order', ['paypalOrderId'])
+        .index('by_order_id', ['orderId'])
+        .index('by_status', ['status'])
+        .index('by_raw_hash', ['rawRequestHash']),
 });

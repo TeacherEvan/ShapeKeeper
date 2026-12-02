@@ -2,6 +2,8 @@ import { httpRouter } from 'convex/server';
 import { httpAction } from './_generated/server';
 import { internal } from './_generated/api';
 import { handleLemonSqueezyEvent } from './utils/relay';
+import { handleOzowEvent } from './utils/ozowRelay';
+import { handlePayPalEvent } from './utils/paypalRelay';
 
 /**
  * The Lemon Squeezy fulfilment relay.
@@ -88,6 +90,98 @@ http.route({
                 secretConfigured: Boolean(process.env.LEMONSQUEEZY_WEBHOOK_SECRET),
                 apiKeyConfigured: Boolean(process.env.LEMONSQUEEZY_API_KEY),
                 productsConfigured: Boolean(process.env.LEMONSQUEEZY_PRODUCT_IDS),
+            }),
+            { status: 200 },
+        );
+    }),
+});
+
+/**
+ * Ozow Instant EFT webhook endpoint.
+ *
+ * Ozow posts payment status updates here. The relay verifies the hash,
+ * updates the payment record, and returns 200 to acknowledge receipt.
+ */
+http.route({
+    path: '/ozow/webhook',
+    method: 'POST',
+    handler: httpAction(async ({ runMutation }, request) => {
+        const raw = await request.text();
+        const payload = JSON.parse(raw);
+        const result = await handleOzowEvent({
+            raw,
+            hash: payload.Hash ?? null,
+            privateKey: process.env.OZOW_PRIVATE_KEY,
+            siteCode: process.env.OZOW_SITE_CODE,
+            updatePayment: (args) =>
+                runMutation(internal.ozowPayments.updateOzowPaymentStatus, args),
+        });
+        return new Response(JSON.stringify(result.body), { status: result.status });
+    }),
+});
+
+/**
+ * Ozow webhook health probe.
+ * Reports whether secrets are configured without exposing values.
+ */
+http.route({
+    path: '/ozow/health',
+    method: 'GET',
+    handler: httpAction(async () => {
+        return new Response(
+            JSON.stringify({
+                ok: true,
+                privateKeyConfigured: Boolean(process.env.OZOW_PRIVATE_KEY),
+                siteCodeConfigured: Boolean(process.env.OZOW_SITE_CODE),
+            }),
+            { status: 200 },
+        );
+    }),
+});
+
+/**
+ * PayPal Orders v2 webhook endpoint.
+ *
+ * PayPal posts payment status updates here. The relay verifies the signature
+ * with PayPal's verification endpoint, updates the payment record, and returns 200.
+ */
+http.route({
+    path: '/paypal/webhook',
+    method: 'POST',
+    handler: httpAction(async ({ runMutation }, request) => {
+        const raw = await request.text();
+        const headers: Record<string, string> = {};
+        request.headers.forEach((value, key) => {
+            headers[key] = value;
+        });
+        const result = await handlePayPalEvent({
+            raw,
+            headers,
+            clientId: process.env.PAYPAL_CLIENT_ID,
+            clientSecret: process.env.PAYPAL_CLIENT_SECRET,
+            webhookId: process.env.PAYPAL_WEBHOOK_ID,
+            testMode: process.env.NODE_ENV !== 'production',
+            updatePayment: (args) =>
+                runMutation(internal.paypalPayments.updatePayPalPaymentStatus, args),
+        });
+        return new Response(JSON.stringify(result.body), { status: result.status });
+    }),
+});
+
+/**
+ * PayPal webhook health probe.
+ * Reports whether secrets are configured without exposing values.
+ */
+http.route({
+    path: '/paypal/health',
+    method: 'GET',
+    handler: httpAction(async () => {
+        return new Response(
+            JSON.stringify({
+                ok: true,
+                clientIdConfigured: Boolean(process.env.PAYPAL_CLIENT_ID),
+                clientSecretConfigured: Boolean(process.env.PAYPAL_CLIENT_SECRET),
+                webhookIdConfigured: Boolean(process.env.PAYPAL_WEBHOOK_ID),
             }),
             { status: 200 },
         );

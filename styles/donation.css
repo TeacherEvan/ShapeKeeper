@@ -136,3 +136,456 @@
         animation: none;
     }
 }
+
+/* Ozow Instant EFT Donation Modal */
+.ozow-donation-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 300;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(10, 14, 26, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    animation: donationOverlayIn 0.25s ease-out;
+}
+
+.ozow-donation-overlay[hidden] {
+    display: none !important;
+}
+
+.ozow-donation-card {
+    width: min(420px, 100%);
+    padding: 30px 24px 24px;
+    text-align: center;
+    background:
+        radial-gradient(circle at 50% 0%, rgba(0, 200, 150, 0.18), transparent 55%),
+        var(--bg-elevated, #16213e);
+    border: 1px solid rgba(0, 220, 170, 0.45);
+    border-radius: var(--radius-xl, 20px);
+    box-shadow:
+        0 20px 60px rgba(0, 0, 0, 0.65),
+        0 0 50px rgba(0, 220, 150, 0.18);
+    animation: donationCardIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.ozow-donation-heart {
+    font-size: 2.6rem;
+    line-height: 1;
+    margin-bottom: 8px;
+    animation: donationHeartBeat 1.8s ease-in-out infinite;
+}
+
+.ozow-donation-card h2 {
+    margin: 0 0 10px;
+    font-size: 1.65rem;
+    color: var(--text-primary, #ffffff);
+}
+
+.ozow-donation-body {
+    margin: 0 auto 20px;
+    max-width: 32ch;
+    color: var(--text-secondary, #cbd5e0);
+    line-height: 1.5;
+    font-size: 0.98rem;
+}
+
+.ozow-donation-products {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin: 20px 0;
+}
+
+.ozow-donation-product {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 12px;
+    background: rgba(0, 220, 150, 0.08);
+    border: 2px solid rgba(0, 220, 150, 0.3);
+    border-radius: var(--radius-lg, 12px);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    min-height: 90px;
+    justify-content: center;
+}
+
+.ozow-donation-product:hover,
+.ozow-donation-product:focus-visible {
+    background: rgba(0, 220, 150, 0.18);
+    border-color: #00dc96;
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgba(0, 220, 150, 0.2);
+}
+
+.ozow-donation-product:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.ozow-donation-product-label {
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: #00dc96;
+    margin-bottom: 4px;
+}
+
+.ozow-donation-product-amount {
+    font-weight: 800;
+    font-size: 1.3rem;
+    color: var(--text-primary, #ffffff);
+    margin-bottom: 4px;
+}
+
+.ozow-donation-product-desc {
+    font-size: 0.68rem;
+    color: var(--text-secondary, #cbd5e0);
+    line-height: 1.3;
+    max-width: 100%;
+}
+
+.ozow-donation-actions {
+    display: flex;
+    justify-content: center;
+    margin-top: 16px;
+}
+
+.ozow-donation-close {
+    min-height: 48px;
+    padding: 12px 24px;
+    font-size: 1rem;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: var(--radius-lg, 12px);
+    color: var(--text-secondary, #cbd5e0);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.ozow-donation-close:hover,
+.ozow-donation-close:focus-visible {
+    background: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.4);
+    color: var(--text-primary, #ffffff);
+}
+
+.ozow-donation-note {
+    margin: 16px 0 0 !important;
+    font-size: 0.78rem !important;
+    color: rgba(255, 255, 255, 0.5) !important;
+}
+
+@media (max-width: 420px) {
+    .ozow-donation-products {
+        grid-template-columns: 1fr;
+    }
+
+    .ozow-donation-product {
+        flex-direction: row;
+        justify-content: flex-start;
+        gap: 16px;
+        text-align: left;
+        padding: 14px 16px;
+        min-height: auto;
+    }
+
+    .ozow-donation-product-label {
+        min-width: 90px;
+        font-size: 0.95rem;
+    }
+
+    .ozow-donation-product-amount {
+        min-width: 70px;
+        font-size: 1.1rem;
+    }
+
+    .ozow-donation-product-desc {
+        font-size: 0.75rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ozow-donation-overlay,
+    .ozow-donation-card,
+    .ozow-donation-heart {
+        animation: none;
+    }
+
+    .ozow-donation-product {
+        transition: none;
+    }
+}
+
+/* Wise external tip link — sits beside the confirmed Ozow rail. */
+.ozow-donation-other {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.ozow-donation-other-label {
+    display: block;
+    margin-bottom: 10px;
+    font-size: 0.74rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.ozow-donation-wise {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 56px;
+    padding: 10px 14px;
+    text-align: left;
+    background: rgba(159, 232, 112, 0.08);
+    border: 1px solid rgba(159, 232, 112, 0.45);
+    border-radius: var(--radius-lg, 12px);
+    color: var(--text-primary, #ffffff);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.ozow-donation-wise:hover,
+.ozow-donation-wise:focus-visible {
+    background: rgba(159, 232, 112, 0.16);
+    border-color: #9fe870;
+    transform: translateY(-1px);
+}
+
+.ozow-donation-wise-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: #9fe870;
+    color: #163300;
+    font-weight: 800;
+    font-size: 1.1rem;
+}
+
+.ozow-donation-wise-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.ozow-donation-wise-title {
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+
+.ozow-donation-wise-desc {
+    font-size: 0.7rem;
+    line-height: 1.3;
+    color: var(--text-secondary, #cbd5e0);
+}
+
+.ozow-donation-wise-arrow {
+    font-size: 1.1rem;
+    color: #9fe870;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ozow-donation-wise {
+        transition: none;
+    }
+
+    .ozow-donation-wise:hover,
+    .ozow-donation-wise:focus-visible {
+        transform: none;
+    }
+}
+
+/* PayPal Donation Modal */
+.paypal-donation-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 300;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(10, 14, 26, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    animation: donationOverlayIn 0.25s ease-out;
+}
+
+.paypal-donation-overlay[hidden] {
+    display: none !important;
+}
+
+.paypal-donation-card {
+    width: min(420px, 100%);
+    padding: 30px 24px 24px;
+    text-align: center;
+    background:
+        radial-gradient(circle at 50% 0%, rgba(0, 120, 255, 0.18), transparent 55%),
+        var(--bg-elevated, #16213e);
+    border: 1px solid rgba(0, 150, 255, 0.45);
+    border-radius: var(--radius-xl, 20px);
+    box-shadow:
+        0 20px 60px rgba(0, 0, 0, 0.65),
+        0 0 50px rgba(0, 150, 255, 0.18);
+    animation: donationCardIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.paypal-donation-heart {
+    font-size: 2.6rem;
+    line-height: 1;
+    margin-bottom: 8px;
+    animation: donationHeartBeat 1.8s ease-in-out infinite;
+}
+
+.paypal-donation-card h2 {
+    margin: 0 0 10px;
+    font-size: 1.65rem;
+    color: var(--text-primary, #ffffff);
+}
+
+.paypal-donation-body {
+    margin: 0 auto 20px;
+    max-width: 32ch;
+    color: var(--text-secondary, #cbd5e0);
+    line-height: 1.5;
+    font-size: 0.98rem;
+}
+
+.paypal-donation-products {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin: 20px 0;
+}
+
+.paypal-donation-product {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 12px;
+    background: rgba(0, 150, 255, 0.08);
+    border: 2px solid rgba(0, 150, 255, 0.3);
+    border-radius: var(--radius-lg, 12px);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    min-height: 90px;
+    justify-content: center;
+}
+
+.paypal-donation-product:hover,
+.paypal-donation-product:focus-visible {
+    background: rgba(0, 150, 255, 0.18);
+    border-color: #0096ff;
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgba(0, 150, 255, 0.2);
+}
+
+.paypal-donation-product:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.paypal-donation-product-label {
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: #0096ff;
+    margin-bottom: 4px;
+}
+
+.paypal-donation-product-amount {
+    font-weight: 800;
+    font-size: 1.3rem;
+    color: var(--text-primary, #ffffff);
+    margin-bottom: 4px;
+}
+
+.paypal-donation-product-desc {
+    font-size: 0.68rem;
+    color: var(--text-secondary, #cbd5e0);
+    line-height: 1.3;
+    max-width: 100%;
+}
+
+.paypal-donation-actions {
+    display: flex;
+    justify-content: center;
+    margin-top: 16px;
+}
+
+.paypal-donation-close {
+    min-height: 48px;
+    padding: 12px 24px;
+    font-size: 1rem;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: var(--radius-lg, 12px);
+    color: var(--text-secondary, #cbd5e0);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.paypal-donation-close:hover,
+.paypal-donation-close:focus-visible {
+    background: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.4);
+    color: var(--text-primary, #ffffff);
+}
+
+.paypal-donation-note {
+    margin: 16px 0 0 !important;
+    font-size: 0.78rem !important;
+    color: rgba(255, 255, 255, 0.5) !important;
+}
+
+@media (max-width: 420px) {
+    .paypal-donation-products {
+        grid-template-columns: 1fr;
+    }
+
+    .paypal-donation-product {
+        flex-direction: row;
+        justify-content: flex-start;
+        gap: 16px;
+        text-align: left;
+        padding: 14px 16px;
+        min-height: auto;
+    }
+
+    .paypal-donation-product-label {
+        min-width: 90px;
+        font-size: 0.95rem;
+    }
+
+    .paypal-donation-product-amount {
+        min-width: 70px;
+        font-size: 1.1rem;
+    }
+
+    .paypal-donation-product-desc {
+        font-size: 0.75rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .paypal-donation-overlay,
+    .paypal-donation-card,
+    .paypal-donation-heart {
+        animation: none;
+    }
+
+    .paypal-donation-product {
+        transition: none;
+    }
+}

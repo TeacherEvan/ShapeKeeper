@@ -53,4 +53,18 @@
     if (typeof window.DONATION_URL !== 'string') {
         window.DONATION_URL = 'donate.html';
     }
+
+    // Optional Wise tip link, shown beside the Ozow rail in the support modal.
+    // It is an account link, not a storefront: Wise sends no per-payment webhook,
+    // so a gift sent there cannot be detected or confirmed in-game. Empty string
+    // disables the option; non-http(s) values are rejected by getWiseDonationUrl().
+    if (typeof window.WISE_DONATION_URL !== 'string') {
+        window.WISE_DONATION_URL = 'https://wise.com/pay/me/ewaldtb';
+    }
+
+    // PayPal client ID for the JavaScript SDK. Empty string disables PayPal.
+    // Set to sandbox client ID for testing, live client ID for production.
+    if (typeof window.PAYPAL_CLIENT_ID !== 'string') {
+        window.PAYPAL_CLIENT_ID = '';
+    }
 })();

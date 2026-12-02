@@ -54,13 +54,30 @@
         <!-- DNS Prefetch for external resources -->
         <link rel="dns-prefetch" href="https://unpkg.com" />
         <link rel="dns-prefetch" href="https://precise-ladybug-504.convex.cloud" />
+        <link rel="dns-prefetch" href="https://www.paypal.com" />
 
         <!-- Preconnect for Convex backend -->
         <link rel="preconnect" href="https://precise-ladybug-504.convex.cloud" crossorigin />
+        <link rel="preconnect" href="https://www.paypal.com" crossorigin />
 
         <!-- Runtime configuration (loaded as an external script so the page
              can be served under a strict CSP without 'unsafe-inline'). -->
         <script src="config.js"></script>
+
+        <!-- PayPal SDK — loaded early so the PayPal button can render if needed.
+             The client-id is set via window.PAYPAL_CLIENT_ID in config.js. -->
+        <script>
+            (function () {
+                var clientId = typeof window.PAYPAL_CLIENT_ID === 'string' ? window.PAYPAL_CLIENT_ID.trim() : '';
+                if (clientId) {
+                    var script = document.createElement('script');
+                    script.src = 'https://www.paypal.com/sdk/js?client-id=' + encodeURIComponent(clientId) + '&currency=USD&components=buttons';
+                    script.setAttribute('data-sdk-integration-source', 'button-factory');
+                    script.setAttribute('data-csp-nonce', '');
+                    document.head.appendChild(script);
+                }
+            })();
+        </script>
     </head>
 
     <body>
@@ -121,6 +138,9 @@
                                 JOIN LOBBY
                             </button>
                         </div>
+                        <button id="supportBtn" class="menu-btn secondary support-btn" data-testid="support-button" aria-label="Support ShapeKeeper">
+                            ❤️ Support ShapeKeeper
+                        </button>
                         <button id="themeToggle" class="theme-toggle" aria-label="Switch to dark mode">
                             🌙
                         </button>
@@ -817,5 +837,6 @@
         <script src="convex-client.js"></script>
         <script type="module" src="game.js"></script>
         <script type="module" src="welcome.js"></script>
+        <script type="module" src="src/ui/PayPalDonation.js"></script>
     </body>
 </html>
