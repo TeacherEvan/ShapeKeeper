@@ -2,6 +2,9 @@ import { httpRouter } from 'convex/server';
 import { httpAction } from './_generated/server';
 import { internal } from './_generated/api';
 import { isAllowedOrigin, paymentMatchesOrder, timingSafeHexEqual } from './paystackAuth';
+import { handleLemonSqueezyEvent } from './utils/relay';
+import { handleOzowEvent } from './utils/ozowRelay';
+import { handlePayPalEvent } from './utils/paypalRelay';
 
 /**
  * Public HTTP surface for Paystack unlock licences.
@@ -12,7 +15,7 @@ import { isAllowedOrigin, paymentMatchesOrder, timingSafeHexEqual } from './pays
  *
  * The Paystack secret key is read from the Convex deployment env, never from
  * the browser and never from this repo. Set it with:
- *   npx convex env set PAYSTACK_SECRET_KEY sk_live_xxx
+ *   npx convex env set PAYSTACK_SECRET_KEY sk_live_...
  *   npx convex env set PAYSTACK_AMOUNT_KOBO 1800
  */
 
@@ -388,7 +391,51 @@ export async function cspReportHandler(_ctx: any, request: Request): Promise<Res
 }
 const cspReport = httpAction(cspReportHandler);
 
+/* -------------------------------------------------------------------------- */
+/* Lemon Squeezy fulfilment relay                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Resolve the licence key for an order.
+ *
+ * Primary path: Lemon Squeezy puts `license_key` in the order attributes for
+ * products that generate licence keys. Fallback: the API key, when one is
+ * configured. If neither yields a key, the purchase is still recorded so the
+ * order is visible, but it cannot be linked to an entitlement — and refunds
+ * for that order are reported as unlinked rather than silently ignored.
+ */
+async function resolveLicenseKeyForOrder(orderId: string, payloadKey: string): Promise<string> {
+    if (payloadKey) return payloadKey;
+
+    const apiKey = process.env.LEMONSQUEEZY_API_KEY;
+    if (!apiKey || !orderId) return '';
+
+    try {
+        const response = await fetch(
+            `https://api.lemonsqueezy.com/v1/license-keys?filter[order_id]=${encodeURIComponent(orderId)}`,
+            {
+                headers: {
+                    Accept: 'application/vnd.api+json',
+                    Authorization: `Bearer ${apiKey}`,
+                },
+            }
+        );
+        if (!response.ok) return '';
+        const body: any = await response.json();
+        const keys = Array.isArray(body?.data) ? body.data : [];
+        return String(keys[0]?.attributes?.key ?? '');
+    } catch {
+        return '';
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* HTTP router with all routes                                                 */
+/* -------------------------------------------------------------------------- */
+
 const http = httpRouter();
+
+/* Paystack routes */
 http.route({ path: '/license/validate', method: 'POST', handler: validateLicense });
 http.route({ path: '/license/validate', method: 'OPTIONS', handler: httpAction(async (_ctx, req) =>
     new Response(null, { status: 204, headers: cors(allowedOrigin(req)) })) });
@@ -397,5 +444,123 @@ http.route({ path: '/paystack/verify', method: 'OPTIONS', handler: httpAction(as
     new Response(null, { status: 204, headers: cors(allowedOrigin(req)) })) });
 http.route({ path: '/paystack/webhook', method: 'POST', handler: paystackWebhook });
 http.route({ path: '/csp-report', method: 'POST', handler: cspReport });
+
+/* Lemon Squeezy routes */
+http.route({
+    path: '/lemonsqueezy/webhook',
+    method: 'POST',
+    handler: httpAction(async ({ runMutation }, request) => {
+        const raw = await request.text();
+        const result = await handleLemonSqueezyEvent({
+            raw,
+            signature: request.headers.get('X-Signature'),
+            secret: process.env.LEMONSQUEEZY_WEBHOOK_SECRET,
+            storeId: process.env.LEMONSQUEEZY_STORE_ID,
+            resolveLicenseKey: resolveLicenseKeyForOrder,
+            recordPurchase: (args) =>
+                runMutation(internal.purchases.recordPurchase, args),
+            refundPurchase: (args) => runMutation(internal.purchases.refundPurchase, args),
+        });
+        return new Response(JSON.stringify(result.body), { status: result.status });
+    }),
+});
+
+/**
+ * A cheap liveness probe for the desk that has to confirm the endpoint is
+ * alive before pointing a webhook at it. It reports WHETHER each secret is
+ * configured and never the value — nor the store id or product ids, which are
+ * no business of an anonymous caller.
+ */
+http.route({
+    path: '/lemonsqueezy/health',
+    method: 'GET',
+    handler: httpAction(async () => {
+        return new Response(
+            JSON.stringify({
+                ok: true,
+                secretConfigured: Boolean(process.env.LEMONSQUEEZY_WEBHOOK_SECRET),
+                apiKeyConfigured: Boolean(process.env.LEMONSQUEEZY_API_KEY),
+                productsConfigured: Boolean(process.env.LEMONSQUEEZY_PRODUCT_IDS),
+            }),
+            { status: 200 },
+        );
+    }),
+});
+
+/* Ozow Instant EFT webhook endpoint. */
+http.route({
+    path: '/ozow/webhook',
+    method: 'POST',
+    handler: httpAction(async ({ runMutation }, request) => {
+        const raw = await request.text();
+        const payload = JSON.parse(raw);
+        const result = await handleOzowEvent({
+            raw,
+            hash: payload.Hash ?? null,
+            privateKey: process.env.OZOW_PRIVATE_KEY,
+            siteCode: process.env.OZOW_SITE_CODE,
+            updatePayment: (args) =>
+                runMutation(internal.ozowPayments.updateOzowPaymentStatus, args),
+        });
+        return new Response(JSON.stringify(result.body), { status: result.status });
+    }),
+});
+
+/* Ozow webhook health probe. */
+http.route({
+    path: '/ozow/health',
+    method: 'GET',
+    handler: httpAction(async () => {
+        return new Response(
+            JSON.stringify({
+                ok: true,
+                privateKeyConfigured: Boolean(process.env.OZOW_PRIVATE_KEY),
+                siteCodeConfigured: Boolean(process.env.OZOW_SITE_CODE),
+            }),
+            { status: 200 },
+        );
+    }),
+});
+
+/* PayPal Orders v2 webhook endpoint. */
+http.route({
+    path: '/paypal/webhook',
+    method: 'POST',
+    handler: httpAction(async ({ runMutation }, request) => {
+        const raw = await request.text();
+        const headers: Record<string, string> = {};
+        request.headers.forEach((value, key) => {
+            headers[key] = value;
+        });
+        const result = await handlePayPalEvent({
+            raw,
+            headers,
+            clientId: process.env.PAYPAL_CLIENT_ID,
+            clientSecret: process.env.PAYPAL_CLIENT_SECRET,
+            webhookId: process.env.PAYPAL_WEBHOOK_ID,
+            testMode: process.env.NODE_ENV !== 'production',
+            updatePayment: (args) =>
+                runMutation(internal.paypalPayments.updatePayPalPaymentStatus, args),
+        });
+        return new Response(JSON.stringify(result.body), { status: result.status });
+    }),
+});
+
+/* PayPal webhook health probe. */
+http.route({
+    path: '/paypal/health',
+    method: 'GET',
+    handler: httpAction(async () => {
+        return new Response(
+            JSON.stringify({
+                ok: true,
+                clientIdConfigured: Boolean(process.env.PAYPAL_CLIENT_ID),
+                clientSecretConfigured: Boolean(process.env.PAYPAL_CLIENT_SECRET),
+                webhookIdConfigured: Boolean(process.env.PAYPAL_WEBHOOK_ID),
+            }),
+            { status: 200 },
+        );
+    }),
+});
 
 export default http;

@@ -64,6 +64,9 @@ const DEFAULT_WINDOWS = {
     claimHostToken: { max: 4, windowMs: 60000 },
     httpVerifyPayment: { max: 10, windowMs: 60000 },
     httpValidateLicense: { max: 20, windowMs: 60000 },
+    // Licence key redemption — allow 5 attempts per minute per device before
+    // rate limiting. Matches the test expectation in entitlements.test.ts.
+    redeemEntitlement: { max: 5, windowMs: 60000 },
     // Caller-independent backstops. The per-key buckets above cannot stop an
     // anonymous client rotating `reference` / `license_key` to mint fresh
     // keys, so one shared bucket per endpoint caps total outbound Paystack
