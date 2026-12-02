@@ -126,6 +126,17 @@
 
 #appRoot {
     min-height: 100vh;
+    min-height: 100dvh;
+}
+
+button,
+a,
+input,
+select,
+[tabindex],
+.setup-section,
+.level-btn {
+    scroll-margin-top: 84px;
 }
 
 body {
@@ -135,6 +146,7 @@ body {
     overflow: hidden;
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
         env(safe-area-inset-left);
     transition:
@@ -169,11 +181,13 @@ body {
     box-shadow: var(--shadow-soft);
 }
 
-.theme-toggle:hover {
-    background: var(--bg-secondary);
-    border-color: var(--border-strong);
-    transform: scale(1.05);
-    box-shadow: var(--shadow-medium);
+@media (hover: hover) and (pointer: fine) {
+    .theme-toggle:hover {
+        background: var(--bg-secondary);
+        border-color: var(--border-strong);
+        transform: scale(1.05);
+        box-shadow: var(--shadow-medium);
+    }
 }
 
 .theme-toggle:active {
@@ -181,7 +195,8 @@ body {
 }
 
 .theme-toggle:focus-visible {
-    outline: none;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
     box-shadow: var(--focus-ring), var(--shadow-medium);
 }
 
@@ -189,6 +204,7 @@ body {
     display: none;
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     position: relative;
     opacity: 0;
     transform: translateY(8px);
@@ -234,7 +250,8 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 a:focus-visible {
-    outline: none;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
     box-shadow: var(--focus-ring);
 }
 
@@ -243,6 +260,10 @@ html {
 }
 
 @media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
     *,
     *::before,
     *::after {

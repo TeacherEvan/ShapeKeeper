@@ -21,6 +21,7 @@ describe('Public Convex API Surface Contract', () => {
 
     it('only exports authorized public mutations and queries from rooms.ts', () => {
         const expectedRoomsExports = [
+            'claimHostToken',
             'createRoom',
             'getRoom',
             'getRoomByCode',

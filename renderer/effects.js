@@ -1,13 +1,25 @@
 import { GAME_CONSTANTS } from '../constants.js';
-import { prefersReducedMotion } from '../utils.js';
+import { expDecay, formatHexAlpha, getPlayerColor, prefersReducedMotion } from '../utils.js';
+
+/**
+ * How fast the background hue follows the score difference. Matches the old
+ * per-frame `* 0.02` at 60 fps (−60 · ln 0.98 ≈ 1.21/s) while staying identical
+ * on 120 Hz displays.
+ */
+const HUE_DECAY_PER_SECOND = 1.21;
 
 export function drawDynamicBackground(game) {
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     const scoreDiff = game.scores[1] - game.scores[2];
     const targetHue = 220 + scoreDiff * 2;
-    game.backgroundHue += (targetHue - game.backgroundHue) * 0.02;
 
-    const time = Date.now() / 3000;
+    const now = Date.now();
+    const lastHueAt = Number(game._backgroundHueAt) || now;
+    const dtSeconds = Math.min(Math.max((now - lastHueAt) / 1000, 0), 0.1);
+    game._backgroundHueAt = now;
+    game.backgroundHue = expDecay(game.backgroundHue, targetHue, HUE_DECAY_PER_SECOND, dtSeconds);
+
+    const time = now / 3000;
 
     const gradient = game.ctx.createRadialGradient(
         game.logicalWidth / 2 + Math.sin(time) * 30,
@@ -19,13 +31,14 @@ export function drawDynamicBackground(game) {
     );
 
     if (isDark) {
-        gradient.addColorStop(0, `hsla(${game.backgroundHue}, 95%, 50%, 0.3)`);
-        gradient.addColorStop(0.4, `hsla(${game.backgroundHue + 20}, 90%, 45%, 0.2)`);
-        gradient.addColorStop(1, `hsla(${game.backgroundHue + 40}, 85%, 38%, 0.15)`);
+        gradient.addColorStop(0, `hsla(${game.backgroundHue}, 65%, 45%, 0.10)`);
+        gradient.addColorStop(0.5, `hsla(${game.backgroundHue + 20}, 60%, 40%, 0.05)`);
+        gradient.addColorStop(1, `hsla(${game.backgroundHue + 40}, 55%, 35%, 0)`);
     } else {
-        gradient.addColorStop(0, `hsla(${game.backgroundHue}, 92%, 62%, 0.3)`);
-        gradient.addColorStop(0.4, `hsla(${game.backgroundHue + 20}, 88%, 58%, 0.2)`);
-        gradient.addColorStop(1, `hsla(${game.backgroundHue + 40}, 85%, 55%, 0.15)`);
+        const warmHue = 42 + (game.backgroundHue - 220) * 0.25;
+        gradient.addColorStop(0, `hsla(${warmHue}, 55%, 65%, 0.09)`);
+        gradient.addColorStop(0.5, `hsla(${warmHue + 12}, 50%, 60%, 0.04)`);
+        gradient.addColorStop(1, `hsla(${warmHue + 24}, 45%, 55%, 0)`);
     }
 
     game.ctx.fillStyle = gradient;
@@ -41,6 +54,10 @@ function drawFloatingGeometry(game, isDark, time) {
     // Skip in test environments where ctx.rotate may not exist (jsdom)
     if (typeof game.ctx.rotate !== 'function') return;
 
+    if (prefersReducedMotion()) {
+        game.backgroundGeometry = [];
+        return;
+    }
     if (!game.backgroundGeometry) {
         game.backgroundGeometry = [];
         const count = isDark ? 8 : 6;
@@ -60,10 +77,11 @@ function drawFloatingGeometry(game, isDark, time) {
         }
     }
 
+    const step = Math.min(Math.max(game.lastFrameDtSeconds ?? 1 / 60, 0), 0.1) * 60;
     for (const geo of game.backgroundGeometry) {
-        geo.x += geo.vx;
-        geo.y += geo.vy;
-        geo.rotation += geo.rotationSpeed;
+        geo.x += geo.vx * step;
+        geo.y += geo.vy * step;
+        geo.rotation += geo.rotationSpeed * step;
 
         if (geo.x < -geo.size) geo.x = game.logicalWidth + geo.size;
         if (geo.x > game.logicalWidth + geo.size) geo.x = -geo.size;
@@ -111,6 +129,10 @@ function drawFloatingGeometry(game, isDark, time) {
 }
 
 export function drawAmbientParticles(game) {
+    if (prefersReducedMotion()) {
+        game.ambientParticles = [];
+        return;
+    }
     const now = Date.now() / 1000;
 
     if (!game.ambientParticles || game.ambientParticles.length === 0) {
@@ -205,19 +227,33 @@ export function drawHoverPreview(game) {
     const y1 = game.offsetY + game.selectedDot.row * game.cellSize;
     const x2 = game.offsetX + game.hoveredDot.col * game.cellSize;
     const y2 = game.offsetY + game.hoveredDot.row * game.cellSize;
-    const playerColor = game.currentPlayer === 1 ? game.player1Color : game.player2Color;
+    const playerColor = getPlayerColor(game, game.currentPlayer);
 
     game.ctx.save();
-    game.ctx.strokeStyle = playerColor + '40';
-    game.ctx.lineWidth = GAME_CONSTANTS.LINE_WIDTH;
     game.ctx.lineCap = 'round';
-    game.ctx.setLineDash([10, 10]);
-    game.ctx.lineDashOffset = -((Date.now() / 50) % 20);
+    game.ctx.strokeStyle = formatHexAlpha(playerColor, 0.16);
+    game.ctx.lineWidth = GAME_CONSTANTS.LINE_WIDTH * 1.9;
+    game.ctx.beginPath();
+    game.ctx.moveTo(x1, y1);
+    game.ctx.lineTo(x2, y2);
+    game.ctx.stroke();
+
+    game.ctx.strokeStyle = formatHexAlpha(playerColor, 0.55);
+    game.ctx.lineWidth = GAME_CONSTANTS.LINE_WIDTH * 0.85;
+    game.ctx.setLineDash([8, 8]);
+    game.ctx.lineDashOffset = -((Date.now() / 45) % 16);
     game.ctx.beginPath();
     game.ctx.moveTo(x1, y1);
     game.ctx.lineTo(x2, y2);
     game.ctx.stroke();
     game.ctx.setLineDash([]);
+
+    // Magnetic target ring around the hovered destination dot
+    game.ctx.strokeStyle = formatHexAlpha(playerColor, 0.65);
+    game.ctx.lineWidth = 2;
+    game.ctx.beginPath();
+    game.ctx.arc(x2, y2, 9, 0, Math.PI * 2);
+    game.ctx.stroke();
     game.ctx.restore();
 }
 
@@ -237,10 +273,10 @@ export function drawSelectionRibbon(game) {
     const midX = (startX + targetX) / 2;
     const midY = (startY + targetY) / 2;
     const waveOffset = Math.sin(now / 200) * 10;
-    const playerColor = game.currentPlayer === 1 ? game.player1Color : game.player2Color;
+    const playerColor = getPlayerColor(game, game.currentPlayer);
 
     game.ctx.save();
-    game.ctx.strokeStyle = playerColor + '60';
+    game.ctx.strokeStyle = formatHexAlpha(playerColor, 0.38);
     game.ctx.lineWidth = GAME_CONSTANTS.LINE_WIDTH * 1.5;
     game.ctx.lineCap = 'round';
     game.ctx.setLineDash([15, 25]);
@@ -256,9 +292,9 @@ export function drawSelectionRibbon(game) {
 export function drawComboFlash(game) {
     if (!game.comboFlashActive) return;
 
-    const playerColor = game.currentPlayer === 1 ? game.player1Color : game.player2Color;
+    const playerColor = getPlayerColor(game, game.currentPlayer);
     game.ctx.save();
-    game.ctx.fillStyle = playerColor + '15';
+    game.ctx.fillStyle = formatHexAlpha(playerColor, 0.08);
     game.ctx.fillRect(0, 0, game.logicalWidth, game.logicalHeight);
     game.ctx.restore();
     game.comboFlashActive = false;
@@ -270,11 +306,7 @@ export function drawParticles(game) {
             for (let index = 0; index < particle.trail.length - 1; index += 1) {
                 const trailAlpha = (index / particle.trail.length) * particle.life * 0.4;
                 const trailSize = particle.size * (index / particle.trail.length);
-                game.ctx.fillStyle =
-                    particle.color +
-                    Math.floor(trailAlpha * 255)
-                        .toString(16)
-                        .padStart(2, '0');
+                game.ctx.fillStyle = formatHexAlpha(particle.color, trailAlpha);
                 game.ctx.beginPath();
                 game.ctx.arc(
                     particle.trail[index].x,
@@ -288,26 +320,21 @@ export function drawParticles(game) {
         }
 
         if (particle.spark) {
-            game.ctx.shadowColor = particle.color;
-            game.ctx.shadowBlur = 10;
-            game.ctx.fillStyle =
-                particle.color +
-                Math.floor(particle.life * 255)
-                    .toString(16)
-                    .padStart(2, '0');
+            // Cheap two-radius soft glow instead of per-particle shadowBlur
+            game.ctx.fillStyle = formatHexAlpha(particle.color, particle.life * 0.25);
+            game.ctx.beginPath();
+            game.ctx.arc(particle.x, particle.y, particle.size * 2.1, 0, Math.PI * 2);
+            game.ctx.fill();
+
+            game.ctx.fillStyle = formatHexAlpha(particle.color, particle.life);
             game.ctx.beginPath();
             game.ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
             game.ctx.fill();
-            game.ctx.shadowBlur = 0;
             return;
         }
 
         if (particle.smoke) {
-            game.ctx.fillStyle =
-                particle.color +
-                Math.floor(particle.life * 128)
-                    .toString(16)
-                    .padStart(2, '0');
+            game.ctx.fillStyle = formatHexAlpha(particle.color, particle.life * 0.5);
             game.ctx.beginPath();
             game.ctx.arc(
                 particle.x,
@@ -320,11 +347,7 @@ export function drawParticles(game) {
             return;
         }
 
-        game.ctx.fillStyle =
-            particle.color +
-            Math.floor(particle.life * 255)
-                .toString(16)
-                .padStart(2, '0');
+        game.ctx.fillStyle = formatHexAlpha(particle.color, particle.life);
         game.ctx.beginPath();
         game.ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
         game.ctx.fill();
@@ -375,7 +398,7 @@ export function drawMultiplierAnimations(game) {
         game.ctx.shadowColor = '#FFD700';
         game.ctx.shadowBlur = 20;
         game.ctx.fillStyle = '#FFD700';
-        game.ctx.font = `bold ${game.cellSize * scale}px Arial`;
+        game.ctx.font = `700 ${game.cellSize * scale}px "Space Mono", monospace`;
         game.ctx.textAlign = 'center';
         game.ctx.textBaseline = 'middle';
         game.ctx.fillText(`x${animation.value}`, animation.centerX, animation.centerY + yOffset);
@@ -429,7 +452,7 @@ export function drawPenaltyBoxAnimations(game) {
 
         // Draw deflating penalty box outline & fill
         game.ctx.fillStyle =
-            progress < 0.5 ? 'rgba(255, 30, 80, 0.4)' : playerColor || 'rgba(0, 240, 255, 0.3)';
+            progress < 0.5 ? 'rgba(255, 30, 80, 0.4)' : playerColor || 'rgba(245, 183, 39, 0.35)';
         game.ctx.strokeStyle = '#ff0055';
         game.ctx.lineWidth = 4 / Math.max(0.1, scale);
         game.ctx.shadowColor = '#ff0055';

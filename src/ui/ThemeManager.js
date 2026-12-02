@@ -19,6 +19,12 @@ export function initializeTheme() {
     updateThemeButton(savedTheme);
 }
 
+function dispatchThemeChanged(theme) {
+    if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('shapekeeper:themeChanged', { detail: { theme } }));
+    }
+}
+
 /**
  * Toggle between light and dark themes
  */
@@ -28,6 +34,7 @@ export function toggleTheme() {
     document.documentElement.setAttribute('data-theme', newTheme);
     localStorage.setItem(STORAGE_KEY, newTheme);
     updateThemeButton(newTheme);
+    dispatchThemeChanged(newTheme);
 }
 
 /**
@@ -52,18 +59,4 @@ function updateThemeButton(theme) {
  */
 export function getCurrentTheme() {
     return document.documentElement.getAttribute('data-theme') || DEFAULT_THEME;
-}
-
-/**
- * Set specific theme
- * @param {string} theme - 'light' or 'dark'
- */
-export function setTheme(theme) {
-    if (theme !== 'light' && theme !== 'dark') {
-        console.warn('[Theme] Invalid theme:', theme);
-        return;
-    }
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem(STORAGE_KEY, theme);
-    updateThemeButton(theme);
 }

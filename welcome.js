@@ -3,6 +3,7 @@
  * Orchestrates all UI modules for the welcome screen
  */
 
+import { LevelsProgress, getVisibleSpriteCount } from './src/ui/LevelsProgress.js';
 import { LiveLobbyManager, getJoinParamsFromUrl } from './src/ui/LiveLobbyManager.js';
 import {
     handleGameStateUpdate,
@@ -20,8 +21,6 @@ import { initEntitlement } from './src/ui/UnlockGate.js';
 let welcomeAnimation = null;
 let homePager = null;
 let soundscape = null;
-// Prefer the live manager for online mode; keep the legacy LobbyManager for
-// any non-Convex fallback path (no backend available, local play, etc.).
 let liveLobbyManager = new LiveLobbyManager();
 let lobbyManager = liveLobbyManager; // alias used by MenuNavigation (online path)
 let game = null;
@@ -70,10 +69,19 @@ function initializeApp() {
     const mainMenuScreen = document.getElementById('mainMenuScreen');
     const returnBtn = document.getElementById('sideScreenReturnBtn');
     const pagerDotsContainer = document.getElementById('homePagerDots');
+    const playgroundHint = document.getElementById('homePlaygroundHint');
 
     const updatePagerUI = (pos) => {
         if (returnBtn) {
             returnBtn.hidden = pos === 0;
+        }
+        if (playgroundHint) {
+            if (pos === 0) {
+                playgroundHint.textContent = '◀ Swipe for Sprite Playground ▶';
+            } else {
+                const count = getVisibleSpriteCount(LevelsProgress.getState());
+                playgroundHint.textContent = `✦ PLAYGROUND · ${count} / 300 Sprites · Drag, tap, or hold to gather`;
+            }
         }
         if (pagerDotsContainer) {
             pagerDotsContainer.querySelectorAll('.pager-dot').forEach((dot) => {

@@ -19,6 +19,8 @@ export const getRoomByCode = query({
     sessionId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    if (!args.sessionId) return null;
+
     const room = await ctx.db
       .query('rooms')
       .withIndex('by_code', (q: any) => q.eq('roomCode', args.roomCode.toUpperCase()))
@@ -41,6 +43,8 @@ export const getRoom = query({
     sessionId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    if (!args.sessionId) return null;
+
     const room = await ctx.db.get(args.roomId);
     if (!room) return null;
 
@@ -59,19 +63,31 @@ export const getRoom = query({
 export const listOpenLobbies = query({
   args: {},
   handler: async (ctx) => {
-    const openRooms = await ctx.db
+    const statusQuery = ctx.db
       .query('rooms')
-      .withIndex('by_status', (q: any) => q.eq('status', 'lobby'))
-      .collect();
+      .withIndex('by_status', (q: any) => q.eq('status', 'lobby'));
+    const rawRooms =
+      typeof statusQuery.take === 'function'
+        ? await statusQuery.take(50)
+        : await statusQuery.collect();
+    const openRooms = rawRooms.filter((r: any) => r.isOpen !== false);
     openRooms.sort((a: any, b: any) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
 
     return Promise.all(
       openRooms.map(async (room: any) => {
+        // Project only the fields needed for the lobby browser.
+        // Max 8 players per room (schema), so .take(8) is a safe bound.
         const players = await ctx.db
           .query('players')
           .withIndex('by_room', (q: any) => q.eq('roomId', room._id))
-          .collect();
-        const host = players.find((player: any) => player.sessionId === room.hostPlayerId);
+          .take(8);
+        const projected = players.map((p: any) => ({
+          name: p.name,
+          color: p.color,
+          isReady: p.isReady,
+          playerIndex: p.playerIndex,
+        }));
+        const host = projected.find((p: any) => p.playerIndex === 0);
         const turnDurationSeconds =
           room.turnDurationSeconds ??
           (typeof room.turnDurationMs === 'number' ? Math.round(room.turnDurationMs / 1000) : null);
@@ -79,7 +95,7 @@ export const listOpenLobbies = query({
           roomId: room._id,
           roomCode: room.roomCode,
           hostName: host?.name ?? 'Host',
-          playerCount: players.length,
+          playerCount: projected.length,
           maxPlayers: 6,
           gridSize: room.gridSize,
           turnDurationSeconds,

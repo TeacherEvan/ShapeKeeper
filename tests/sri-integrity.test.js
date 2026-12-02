@@ -38,7 +38,47 @@ const integrityMatch = /integrity="(sha384-[A-Za-z0-9+/=]+)"/.exec(indexHtml);
 const declaredVersion = versionMatch ? versionMatch[1] : null;
 const declaredHash = integrityMatch ? integrityMatch[1] : null;
 
+const PINNED_CONVEX_URL = 'https://unpkg.com/convex@1.42.3/dist/browser.bundle.js';
+
+/**
+ * Extract the script-src directive value from the global CSP header in
+ * vercel.json. Returns '' if the header/directive is missing so the
+ * assertions below fail loudly instead of silently passing.
+ */
+function getCspScriptSrc() {
+    const vercelConfig = JSON.parse(readFileSync(join(repoRoot, 'vercel.json'), 'utf8'));
+    const globalRule = vercelConfig.headers?.find((rule) => rule.source === '/(.*)');
+    const csp = globalRule?.headers?.find((header) => header.key === 'Content-Security-Policy');
+    const directive = csp?.value
+        .split(';')
+        .map((part) => part.trim())
+        .find((part) => part.startsWith('script-src'));
+    return directive ?? '';
+}
+
 describe('Subresource Integrity (Convex browser bundle)', () => {
+    it('CSP pins the exact bundle version declared by index.html', () => {
+        const vercelConfig = JSON.parse(readFileSync(join(repoRoot, 'vercel.json'), 'utf8'));
+        const headers = vercelConfig.headers ?? [];
+        const csp = headers
+            .flatMap((entry) => entry.headers ?? [])
+            .find((header) => header.key === 'Content-Security-Policy');
+        const scriptSrc =
+            String(csp?.value ?? '')
+                .split(';')
+                .map((part) => part.trim())
+                .find((part) => part.startsWith('script-src')) ?? '';
+        expect(scriptSrc).toContain(
+            `https://unpkg.com/convex@${declaredVersion}/dist/browser.bundle.js`
+        );
+        expect(
+            scriptSrc.replace(
+                `https://unpkg.com/convex@${declaredVersion}/dist/browser.bundle.js`,
+                ''
+            )
+        ).not.toContain('https://unpkg.com');
+    });
+
     it('index.html declares a convex@<version> URL and an integrity hash', () => {
         expect(declaredVersion, 'convex version URL not found in index.html').toBeTruthy();
         expect(declaredHash, 'integrity attribute not found in index.html').toBeTruthy();
@@ -75,4 +115,21 @@ describe('Subresource Integrity (Convex browser bundle)', () => {
             `SRI hash mismatch for ${url}. Recompute with: curl -sSL ${url} | openssl dgst -sha384 -binary | openssl base64 -A`
         ).toBe(declaredHash);
     }, 30_000);
+});
+
+describe('vercel.json CSP script-src pinning', () => {
+    const scriptSrc = getCspScriptSrc();
+
+    it('script-src contains the exact SRI-pinned Convex bundle URL', () => {
+        expect(scriptSrc, 'script-src directive not found in vercel.json CSP').toBeTruthy();
+        expect(scriptSrc).toContain(PINNED_CONVEX_URL);
+    });
+
+    it('script-src has no bare https://unpkg.com origin token', () => {
+        // Strip every occurrence of the pinned URL, then assert that no
+        // unpkg.com reference remains. This catches a bare origin as well as
+        // any other unpkg path that would let untrusted scripts load.
+        const withoutPinnedUrl = scriptSrc.split(PINNED_CONVEX_URL).join('');
+        expect(withoutPinnedUrl).not.toContain('https://unpkg.com');
+    });
 });

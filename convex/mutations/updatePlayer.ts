@@ -1,6 +1,7 @@
 import { v } from 'convex/values';
 import { mutation } from '../_generated/server';
 import { checkRateLimit } from '../rateLimit';
+import { isValidPlayerColor, sanitizePlayerName } from '../utils/roomUtils';
 
 export const updatePlayer = mutation({
     args: {
@@ -13,6 +14,12 @@ export const updatePlayer = mutation({
         const rl = await checkRateLimit(ctx, 'updatePlayer', args.sessionId);
         if (!rl.allowed) return { error: 'Rate limit exceeded', resetMs: rl.resetMs };
 
+        // Reject malformed colors before touching the player row. A color that
+        // is not a strict 6-digit hex value must never be persisted/broadcast.
+        if (args.color !== undefined && !isValidPlayerColor(args.color)) {
+            return { error: 'Invalid color' };
+        }
+
         const player = await ctx.db
             .query('players')
             .withIndex('by_room_and_session', (q: any) => q.eq('roomId', args.roomId).eq('sessionId', args.sessionId))
@@ -21,7 +28,7 @@ export const updatePlayer = mutation({
         if (!player) return { error: 'Player not found in room' };
 
         const updates: Record<string, unknown> = {};
-        if (args.name !== undefined) updates.name = args.name;
+        if (args.name !== undefined) updates.name = sanitizePlayerName(args.name, 'Player');
         if (args.color !== undefined) updates.color = args.color;
 
         if (Object.keys(updates).length > 0) {

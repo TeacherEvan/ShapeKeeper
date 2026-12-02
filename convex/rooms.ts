@@ -10,6 +10,9 @@ export { joinRoom } from './mutations/joinRoom';
 // Leave a room
 export { leaveRoom } from './mutations/leaveRoom';
 
+// One-time host-token bootstrap after an in-lobby host transfer
+export { claimHostToken } from './mutations/claimHostToken';
+
 // Toggle ready status
 export { toggleReady } from './mutations/toggleReady';
 

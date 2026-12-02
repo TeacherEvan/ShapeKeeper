@@ -276,6 +276,8 @@ export class TutorialSystem {
 
     resetBoardForNormalMatch() {
         this.game.gameState.initializeGameState();
+        this.game.particleSystem?.initializeAmbientParticles?.();
+        this.game.initLocalTurnTimer?.();
         this.game.effectSystem.initializeMultipliers();
         this.game.initialLocalSnapshot = this.game.captureMoveSnapshot();
         this.game.moveHistory = [];
@@ -298,6 +300,7 @@ export class TutorialSystem {
         if (!this.active || !step) {
             overlay.classList.add('hidden');
             overlay.dataset.tutorialStep = 'inactive';
+            this.game.gameState?.setupCanvas?.();
             return;
         }
 
@@ -317,6 +320,7 @@ export class TutorialSystem {
             continueBtn.hidden = !step.isInfoStep;
         }
 
+        this.game.gameState?.setupCanvas?.();
         announceStatus(`${step.title}. ${step.message}`);
     }
 }

@@ -7,10 +7,12 @@
  */
 
 import { announceStatus } from './src/ui/AccessibilityAnnouncer.js';
+import { expDecay, getPlayerColor, getPlayerName } from './utils.js';
 import {
     hideGameOverSplash,
     showGameOverSplash,
     showWinner as renderWinnerScreen,
+    stopCelebrationAnimations,
     triggerBonusTurnVisual as showBonusTurnVisual,
     triggerDoubleLineReminder as showDoubleLineReminder,
     triggerDoublePointsVisual as showDoublePointsVisual,
@@ -55,41 +57,42 @@ export class UIManager {
      * Update UI elements
      */
     updateUI() {
+        // The mine chip tracks revealed mines; undo/redo restores the revealed
+        // set without going through the penalty branch, so refresh it here too.
+        this.game.updateMineCounter?.();
+
         const now = Date.now();
         if (now - this.game.lastUIUpdate < this.game.uiUpdateInterval) {
             return;
         }
+        const dt = this.game.lastUIUpdate > 0 ? (now - this.game.lastUIUpdate) / 1000 : 0.016;
         this.game.lastUIUpdate = now;
 
         const { player1Score, player2Score, player1Info, player2Info, turnIndicator } =
             this.domCache;
 
-        // Animate score counting
-        const player1ScoreDiff = this.game.scores[1] - this.game.displayedScores[1];
-        const player2ScoreDiff = this.game.scores[2] - this.game.displayedScores[2];
-
-        if (Math.abs(player1ScoreDiff) > 0.1) {
-            this.game.displayedScores[1] += player1ScoreDiff * this.game.scoreAnimationSpeed;
-        } else {
-            this.game.displayedScores[1] = this.game.scores[1];
+        const playerCount = Math.max(2, this.game.playerCount || 2);
+        for (let pNum = 1; pNum <= playerCount; pNum += 1) {
+            const target = this.game.scores[pNum] ?? 0;
+            const current = this.game.displayedScores[pNum] ?? target;
+            const diff = target - current;
+            if (this.game.scoreAnimationSpeed >= 1 || Math.abs(diff) <= 0.1) {
+                this.game.displayedScores[pNum] = target;
+            } else {
+                this.game.displayedScores[pNum] = expDecay(current, target, 10, dt);
+            }
         }
 
-        if (Math.abs(player2ScoreDiff) > 0.1) {
-            this.game.displayedScores[2] += player2ScoreDiff * this.game.scoreAnimationSpeed;
-        } else {
-            this.game.displayedScores[2] = this.game.scores[2];
-        }
+        const formatScore = (pNum) => {
+            const target = this.game.scores[pNum] ?? 0;
+            const displayed = this.game.displayedScores[pNum] ?? target;
+            return target % 1 === 0
+                ? Math.floor(displayed)
+                : Number(displayed.toFixed(2)).toString();
+        };
 
-        const p1Target = this.game.scores[1];
-        const p2Target = this.game.scores[2];
-        const nextPlayer1Score =
-            p1Target % 1 === 0
-                ? Math.floor(this.game.displayedScores[1])
-                : Number(this.game.displayedScores[1].toFixed(2)).toString();
-        const nextPlayer2Score =
-            p2Target % 1 === 0
-                ? Math.floor(this.game.displayedScores[2])
-                : Number(this.game.displayedScores[2].toFixed(2)).toString();
+        const nextPlayer1Score = formatScore(1);
+        const nextPlayer2Score = formatScore(2);
 
         if (this.lastRenderedState.player1Score !== nextPlayer1Score) {
             player1Score.textContent = nextPlayer1Score;
@@ -101,20 +104,70 @@ export class UIManager {
             this.lastRenderedState.player2Score = nextPlayer2Score;
         }
 
+        const header = player2Info?.parentElement;
+        if (header) {
+            header.classList.toggle('multi-player', playerCount > 2);
+
+            const connChip = document.getElementById('connectionStatusChip');
+            if (connChip) {
+                connChip.hidden = !this.game.isMultiplayer;
+                if (this.game.isMultiplayer && !connChip.textContent) {
+                    connChip.textContent = '● Online';
+                    connChip.classList.add('is-connected');
+                }
+            }
+
+            // Keep Player 1 & 2 names in sync with online/AI display names
+            const p1NameEl = player1Info?.querySelector('.player-name');
+            if (p1NameEl) p1NameEl.textContent = getPlayerName(this.game, 1);
+            const p2NameEl = player2Info?.querySelector('.player-name');
+            if (p2NameEl) p2NameEl.textContent = getPlayerName(this.game, 2);
+
+            // Sync dynamic scorecards for players 3..N in online 3-6 player matches
+            for (let pNum = 3; pNum <= 6; pNum += 1) {
+                let card = document.getElementById(`player${pNum}Info`);
+                if (pNum <= playerCount) {
+                    if (!card) {
+                        card = document.createElement('div');
+                        card.id = `player${pNum}Info`;
+                        card.className = 'player-info dynamic-player-info';
+                        const nameSpan = document.createElement('span');
+                        nameSpan.className = 'player-name';
+                        nameSpan.id = `player${pNum}Name`;
+                        const scoreSpan = document.createElement('span');
+                        scoreSpan.className = 'player-score score';
+                        scoreSpan.id = `player${pNum}Score`;
+                        card.append(nameSpan, scoreSpan);
+                        header.appendChild(card);
+                    }
+                    const nameEl = card.querySelector('.player-name');
+                    const scoreEl = card.querySelector('.player-score');
+                    if (nameEl) nameEl.textContent = getPlayerName(this.game, pNum);
+                    if (scoreEl) scoreEl.textContent = String(formatScore(pNum));
+                    card.classList.toggle('active', this.game.currentPlayer === pNum);
+                    card.style.setProperty('--player-swatch', getPlayerColor(this.game, pNum));
+                } else if (card) {
+                    card.remove();
+                }
+            }
+        }
+
         if (this.lastRenderedState.activePlayer !== this.game.currentPlayer) {
             player1Info.classList.toggle('active', this.game.currentPlayer === 1);
             player2Info.classList.toggle('active', this.game.currentPlayer === 2);
             this.lastRenderedState.activePlayer = this.game.currentPlayer;
         }
 
-        if (this.lastRenderedState.player1Color !== this.game.player1Color) {
-            player1Info.style.color = this.game.player1Color;
-            this.lastRenderedState.player1Color = this.game.player1Color;
+        const p1Color = getPlayerColor(this.game, 1);
+        const p2Color = getPlayerColor(this.game, 2);
+        if (this.lastRenderedState.player1Color !== p1Color) {
+            player1Info.style.setProperty('--player-swatch', p1Color);
+            this.lastRenderedState.player1Color = p1Color;
         }
 
-        if (this.lastRenderedState.player2Color !== this.game.player2Color) {
-            player2Info.style.color = this.game.player2Color;
-            this.lastRenderedState.player2Color = this.game.player2Color;
+        if (this.lastRenderedState.player2Color !== p2Color) {
+            player2Info.style.setProperty('--player-swatch', p2Color);
+            this.lastRenderedState.player2Color = p2Color;
         }
 
         this.updatePlayerEffectsDisplay(1, player1Info);
@@ -123,28 +176,28 @@ export class UIManager {
         let turnText;
         if (this.game.isMultiplayer) {
             this.game.isMyTurn = this.game.currentPlayer === this.game.myPlayerNumber;
-            turnText = this.game.isMyTurn ? 'Your Turn' : "Opponent's Turn";
+            turnText = this.game.isMyTurn
+                ? 'Your Turn'
+                : playerCount > 2
+                  ? `${getPlayerName(this.game, this.game.currentPlayer)}'s Turn`
+                  : "Opponent's Turn";
         } else {
             turnText = `Player ${this.game.currentPlayer}'s Turn`;
         }
 
-        if (
-            this.lastRenderedState.turnText !== turnText ||
-            turnIndicator.textContent !== turnText
-        ) {
-            turnIndicator.textContent = turnText;
-            this.lastRenderedState.turnText = turnText;
-            announceStatus(turnText);
-        }
+        const bannerLocked = Number(this.turnBannerLockUntil) > Date.now();
+        if (!bannerLocked) {
+            if (this.lastRenderedState.turnText !== turnText) {
+                turnIndicator.textContent = turnText;
+                this.lastRenderedState.turnText = turnText;
+                announceStatus(turnText);
+            }
 
-        const turnColor =
-            this.game.currentPlayer === 1 ? this.game.player1Color : this.game.player2Color;
-        if (
-            this.lastRenderedState.turnColor !== turnColor ||
-            turnIndicator.style.color !== turnColor
-        ) {
-            turnIndicator.style.color = turnColor;
-            this.lastRenderedState.turnColor = turnColor;
+            const turnColor = getPlayerColor(this.game, this.game.currentPlayer);
+            if (this.lastRenderedState.turnColor !== turnColor) {
+                turnIndicator.style.setProperty('--turn-color', turnColor);
+                this.lastRenderedState.turnColor = turnColor;
+            }
         }
     }
 
@@ -275,5 +328,12 @@ export class UIManager {
      */
     hideGameOverSplash() {
         hideGameOverSplash();
+    }
+
+    /**
+     * Stop active celebration animations and remove canvases
+     */
+    stopCelebrations() {
+        stopCelebrationAnimations();
     }
 }

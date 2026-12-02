@@ -7,6 +7,7 @@
 
 import { DotsAndBoxesGame } from '../../dots-and-boxes-game.js';
 import { requestFullscreen } from './Fullscreen.js';
+import { getMineCountForLevel } from '../../effect-system/mines.js';
 import {
     FREE_LEVELS,
     LevelsProgress,
@@ -19,6 +20,14 @@ import { showScreen } from './ScreenTransition.js';
 import { isPaywallEnabled, openUnlockGate } from './UnlockGate.js';
 
 export function startLevelMatch(levelNumber, deps) {
+    // Single choke point for every entry path: the levels grid, "Next Level",
+    // and "Retry Level". Without this a draw or win on the last free level
+    // would hand the player a locked level just by pressing the primary button.
+    if (!LevelsProgress.isLevelUnlocked(levelNumber)) {
+        openUnlockGate({ onUnlocked: () => startLevelMatch(levelNumber, deps) });
+        return;
+    }
+
     const { getState, setActiveGame } = deps;
     const { welcomeAnimation } = getState();
 
@@ -28,7 +37,7 @@ export function startLevelMatch(levelNumber, deps) {
         splashOverlay.hidden = true;
     }
 
-    // Trigger Levels mode: flips levelsTriggered to true and clears default 120 sprites to 1
+    // Trigger Levels mode: flips levelsTriggered to true and ensures at least 1 sprite
     LevelsProgress.triggerLevelsMode();
 
     if (welcomeAnimation) {
@@ -37,8 +46,8 @@ export function startLevelMatch(levelNumber, deps) {
     }
 
     const gridSize = getGridSizeForLevel(levelNumber);
-    const p1Color = document.getElementById('player1Color')?.value || '#FF0000';
-    const p2Color = document.getElementById('player2Color')?.value || '#0000FF';
+    const p1Color = document.getElementById('player1Color')?.value || '#ef4444';
+    const p2Color = document.getElementById('player2Color')?.value || '#3b82f6';
 
     const turnDurationSeconds = getTurnDurationForLevel();
 
@@ -128,14 +137,17 @@ export function renderLevelsGrid(deps) {
         cta.hidden = false;
     }
 
-    for (const tier of TIERS) {
+    for (const [tierIndex, tier] of TIERS.entries()) {
+        const tierNum = String(tierIndex + 1);
         const tierHeader = document.createElement('div');
         tierHeader.className = 'level-tier-header';
+        tierHeader.dataset.tier = tierNum;
         tierHeader.textContent = tier.label;
         container.appendChild(tierHeader);
 
         for (let lvl = tier.start; lvl <= tier.end; lvl++) {
             const { cols, rows } = getGridSizeForLevel(lvl);
+            const mineCount = getMineCountForLevel(lvl, (cols - 1) * (rows - 1));
             const isUnlocked = LevelsProgress.isLevelUnlocked(lvl);
             const isCompleted = state.completedLevels.includes(lvl);
             // A locked level above the free tier is a purchase prompt, not a dead end.
@@ -145,6 +157,13 @@ export function renderLevelsGrid(deps) {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = `level-btn ${isCompleted ? 'completed' : isUnlocked ? 'unlocked' : 'locked'}`;
+            btn.dataset.tier = tierNum;
+            if (lvl === state.unlockedLevel && isUnlocked && !isCompleted) {
+                btn.classList.add('current');
+            }
+            if (mineCount > 0) {
+                btn.classList.add('has-mines');
+            }
             if (lvl === 100) {
                 btn.classList.add('level-100');
             }
@@ -152,11 +171,19 @@ export function renderLevelsGrid(deps) {
             btn.dataset.testid = `level-button-${lvl}`;
             btn.disabled = !isUnlocked && !opensGate;
 
-            btn.innerHTML = `
-                <span class="level-num">Level ${lvl}</span>
-                <span class="level-grid-label">${cols}×${rows}</span>
-                <span class="level-status-icon">${isCompleted ? '★' : isUnlocked ? '▶' : '🔒'}</span>
-            `;
+            // Show the mine count up front: walking into a mined board without
+            // warning is what made players read the penalty as their own error.
+            const mineLabel = mineCount > 0 ? ` · 💣 ${mineCount}` : '';
+            const numSpan = document.createElement('span');
+            numSpan.className = 'level-num';
+            numSpan.textContent = `Level ${lvl}`;
+            const gridSpan = document.createElement('span');
+            gridSpan.className = 'level-grid-label';
+            gridSpan.textContent = `${cols}×${rows}${mineLabel}`;
+            const iconSpan = document.createElement('span');
+            iconSpan.className = 'level-status-icon';
+            iconSpan.textContent = isCompleted ? '★' : isUnlocked ? '▶' : '🔒';
+            btn.append(numSpan, gridSpan, iconSpan);
 
             if (isUnlocked) {
                 btn.addEventListener('click', () => {
@@ -174,8 +201,16 @@ export function renderLevelsGrid(deps) {
 
     const targetBtn = container.querySelector(`[data-level="${state.unlockedLevel}"]`);
     if (targetBtn && typeof targetBtn.scrollIntoView === 'function') {
-        setTimeout(() => {
-            targetBtn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        if (renderLevelsGrid._scrollTimer) {
+            clearTimeout(renderLevelsGrid._scrollTimer);
+        }
+        const reduced =
+            typeof window !== 'undefined' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)')?.matches;
+        renderLevelsGrid._scrollTimer = setTimeout(() => {
+            renderLevelsGrid._scrollTimer = null;
+            targetBtn.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
         }, 50);
     }
 }

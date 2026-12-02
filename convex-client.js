@@ -40,6 +40,7 @@
         createRoom: roomOperations.createRoom,
         joinRoom: roomOperations.joinRoom,
         leaveRoom: roomOperations.leaveRoom,
+        claimHostToken: roomOperations.claimHostToken,
         toggleReady: roomOperations.toggleReady,
         updatePlayer: roomOperations.updatePlayer,
         updateGridSize: roomOperations.updateGridSize,

@@ -12,6 +12,17 @@ export function normalizeTurnDuration(value: unknown): number {
         : 0;
 }
 
+/** Cancel any previously scheduled turn-expiry job for a room. */
+export async function cancelTurnTimer(ctx: any, room: any): Promise<void> {
+    if (room?.turnTimerJobId && typeof ctx.scheduler?.cancel === 'function') {
+        try {
+            await ctx.scheduler.cancel(room.turnTimerJobId);
+        } catch {
+            // Job already fired or cancelled
+        }
+    }
+}
+
 /** Patch the room and (re)arm the deadline + scheduled expiry. Duration 0 clears both. */
 export async function armTurnTimer(
     ctx: any,
@@ -20,17 +31,30 @@ export async function armTurnTimer(
     now: number,
     extraPatch: Record<string, unknown> = {}
 ): Promise<void> {
+    await cancelTurnTimer(ctx, room);
     const duration = normalizeTurnDuration(room.turnDurationMs);
     if (duration === 0) {
-        await ctx.db.patch(roomId, { ...extraPatch, turnStartTime: undefined, turnEndTime: undefined });
+        const clearPatch: Record<string, unknown> = {
+            ...extraPatch,
+            turnStartTime: undefined,
+            turnEndTime: undefined,
+        };
+        if (room?.turnTimerJobId) clearPatch.turnTimerJobId = undefined;
+        await ctx.db.patch(roomId, clearPatch);
         return;
     }
     const turnEndTime = now + duration;
-    await ctx.db.patch(roomId, { ...extraPatch, turnStartTime: now, turnEndTime });
-    await ctx.scheduler.runAt(turnEndTime, internal.games.expireTurn, {
+    const jobId = await ctx.scheduler.runAt(turnEndTime, internal.games.expireTurn, {
         roomId,
         expectedTurnEndTime: turnEndTime,
     });
+    const patchData: Record<string, unknown> = {
+        ...extraPatch,
+        turnStartTime: now,
+        turnEndTime,
+    };
+    if (jobId !== undefined) patchData.turnTimerJobId = jobId;
+    await ctx.db.patch(roomId, patchData);
 }
 
 /** Scheduled at turnEndTime. No-op if the turn already moved on (stale schedule). */
@@ -43,10 +67,18 @@ export async function expireTurnHandler(ctx: any, args: any): Promise<void> {
             .withIndex('by_room', (q: any) => q.eq('roomId', args.roomId))
             .collect()
     ).sort((a: any, b: any) => a.playerIndex - b.playerIndex);
-    if (players.length < 2) return;
-
     const currentPlayer = players[room.currentPlayerIndex];
-    if (!currentPlayer) return;
+    if (players.length < 2 || !currentPlayer) {
+        // A 'playing' room with no opponent or an invalid turn index can never
+        // expire. Clear its deadline so isTurnExpired() goes false; leaving a
+        // stale turnEndTime behind would strand the room in an expired state.
+        await ctx.db.patch(args.roomId, {
+            turnStartTime: undefined,
+            turnEndTime: undefined,
+            updatedAt: Date.now(),
+        });
+        return;
+    }
 
     const drawnLines = await ctx.db
         .query('lines')
@@ -60,10 +92,14 @@ export async function expireTurnHandler(ctx: any, args: any): Promise<void> {
     if (chosenLine) {
         await applyLineForPlayer(ctx, room, currentPlayer, players, chosenLine);
     } else {
-        const now = Date.now();
-        await armTurnTimer(ctx, args.roomId, room, now, {
-            currentPlayerIndex: (room.currentPlayerIndex + 1) % players.length,
-            updatedAt: now,
+        // Board has no free lines left — finish cleanly instead of re-arming infinitely.
+        await cancelTurnTimer(ctx, room);
+        await ctx.db.patch(args.roomId, {
+            status: 'finished',
+            turnStartTime: undefined,
+            turnEndTime: undefined,
+            turnTimerJobId: undefined,
+            updatedAt: Date.now(),
         });
     }
 }

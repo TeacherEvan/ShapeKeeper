@@ -4,17 +4,24 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <meta name="robots" content="noindex" />
-        <meta name="theme-color" content="#030611" />
+        <meta name="theme-color" content="#0b0e14" />
         <title>Support ShapeKeeper</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Oxanium:wght@600;700;800&family=Space+Grotesk:wght@500;600;700&family=Space+Mono:wght@400;700&display=swap"
+            rel="stylesheet"
+        />
         <style>
             :root {
                 color-scheme: dark;
-                --ink: #f8f4ea;
-                --muted: #b9c3d6;
-                --gold: #ffd166;
-                --rose: #ff8fab;
-                --panel: #0b1430;
-                --line: rgba(255, 209, 102, 0.28);
+                --ink: #f6f3eb;
+                --muted: #b9c2d1;
+                --tertiary: #8491a6;
+                --gold: #f5b727;
+                --gold-bright: #ffd15c;
+                --panel: #131822;
+                --line: rgba(246, 243, 235, 0.14);
             }
 
             * {
@@ -29,9 +36,9 @@
                 padding: 24px;
                 color: var(--ink);
                 background:
-                    radial-gradient(circle at 50% 0%, rgba(255, 143, 171, 0.16), transparent 45%),
-                    radial-gradient(circle at 90% 80%, rgba(92, 124, 255, 0.12), transparent 40%),
-                    #030611;
+                    radial-gradient(120% 80% at 10% -10%, rgba(245, 183, 39, 0.12), transparent 60%),
+                    radial-gradient(110% 75% at 95% -5%, rgba(92, 155, 255, 0.12), transparent 62%),
+                    #0b0e14;
                 font-family: "Space Grotesk", system-ui, -apple-system, sans-serif;
             }
 
@@ -52,14 +59,30 @@
             }
 
             .card {
+                position: relative;
+                overflow: hidden;
                 padding: clamp(26px, 6vw, 42px);
                 border: 1px solid var(--line);
                 border-radius: 24px;
-                background: linear-gradient(160deg, rgba(255, 143, 171, 0.1), transparent 45%), var(--panel);
+                background:
+                    radial-gradient(110% 60% at 50% -10%, rgba(245, 183, 39, 0.12), transparent 60%),
+                    var(--panel);
                 box-shadow:
-                    0 24px 70px rgba(0, 0, 0, 0.65),
-                    0 0 60px rgba(255, 143, 171, 0.12);
+                    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+                    0 24px 60px rgba(0, 0, 0, 0.58);
                 text-align: center;
+            }
+
+            .card::before {
+                content: '';
+                position: absolute;
+                top: 0;
+                left: 14%;
+                right: 14%;
+                height: 3px;
+                border-radius: 0 0 3px 3px;
+                background: linear-gradient(90deg, transparent, #f5b727, #5c9bff, #f5b727, transparent);
+                pointer-events: none;
             }
 
             .heart {
@@ -70,8 +93,9 @@
 
             h1 {
                 margin: 0 0 14px;
+                font-family: "Oxanium", "Space Grotesk", sans-serif;
                 font-size: clamp(1.8rem, 5vw, 2.4rem);
-                letter-spacing: -0.02em;
+                letter-spacing: 0.03em;
             }
 
             p {
@@ -94,22 +118,32 @@
                 margin: 12px 0 10px;
                 padding: 12px 26px;
                 border-radius: 999px;
-                background: linear-gradient(135deg, #ffd166, #ffb347);
-                color: #201400;
+                background: linear-gradient(135deg, var(--gold), var(--gold-bright));
+                color: #0b0e14;
                 font-weight: 700;
                 text-decoration: none;
-                box-shadow: 0 8px 24px rgba(255, 209, 102, 0.24);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+                    0 8px 24px rgba(245, 183, 39, 0.24);
+                transition: transform 140ms ease, box-shadow 140ms ease;
             }
 
             .button:hover {
                 transform: translateY(-1px);
-                box-shadow: 0 12px 30px rgba(255, 209, 102, 0.34);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+                    0 12px 30px rgba(245, 183, 39, 0.34);
             }
 
             .note {
                 margin-top: 18px;
-                font-size: 0.8rem;
-                color: rgba(248, 244, 234, 0.55);
+                font-size: 0.82rem;
+                color: var(--tertiary);
+            }
+
+            :focus-visible {
+                outline: 3px solid var(--gold);
+                outline-offset: 3px;
             }
 
             .secondary {
@@ -123,6 +157,110 @@
                 color: var(--gold);
             }
 
+            .paypal-donation {
+                display: grid;
+                gap: 10px;
+                margin: 22px auto 8px;
+                padding: 18px;
+                max-width: 34ch;
+                border: 1px solid var(--line);
+                border-radius: 18px;
+                background: rgba(255, 255, 255, 0.03);
+                text-align: left;
+            }
+
+            .paypal-donation label {
+                color: var(--muted);
+                font-size: 0.85rem;
+            }
+
+            .paypal-donation select {
+                width: 100%;
+                min-height: 42px;
+                margin-top: 6px;
+                padding: 8px 10px;
+                border: 1px solid var(--line);
+                border-radius: 10px;
+                color: var(--ink);
+                background: var(--panel);
+                font: inherit;
+            }
+
+            .paypal-donation .button[disabled] {
+                opacity: 0.45;
+                cursor: not-allowed;
+                transform: none;
+                box-shadow: none;
+            }
+
+            #paypalDonationStatus {
+                margin: 0;
+                color: var(--tertiary);
+                font-size: 0.8rem;
+                line-height: 1.4;
+            }
+
+            [hidden] {
+                display: none !important;
+            }
+
+            .tip-platforms {
+                display: grid;
+                gap: 14px;
+                margin: 22px auto 8px;
+            }
+
+            .tip-platforms .paypal-donation,
+            .wise-donation {
+                margin: 0;
+                max-width: none;
+            }
+
+            .wise-donation {
+                display: grid;
+                justify-items: center;
+                gap: 8px;
+                padding: 18px;
+                border: 1px solid var(--line);
+                border-radius: 18px;
+                background: rgba(255, 255, 255, 0.03);
+                text-align: center;
+            }
+
+            .wise-donation h2 {
+                margin: 0;
+                color: var(--ink);
+                font-size: 1rem;
+                font-weight: 700;
+            }
+
+            .wise-donation img {
+                width: min(180px, 65vw);
+                height: auto;
+                padding: 8px;
+                border-radius: 12px;
+                background: #ffffff;
+            }
+
+            .wise-link {
+                color: var(--gold-bright);
+                font-size: 0.85rem;
+                overflow-wrap: anywhere;
+            }
+
+            .tip-note {
+                margin: 0;
+                color: var(--tertiary);
+                font-size: 0.78rem;
+                line-height: 1.45;
+            }
+
+            @media (min-width: 520px) {
+                .tip-platforms {
+                    grid-template-columns: 1fr 1fr;
+                }
+            }
+
             @media (prefers-reduced-motion: reduce) {
                 .button:hover {
                     transform: none;
@@ -134,21 +272,59 @@
         <main class="shell">
             <a class="back" href="/">← Back to ShapeKeeper</a>
             <section class="card" aria-labelledby="donateTitle">
-                <div class="heart" aria-hidden="true">🎟️</div>
-                <h1 id="donateTitle">ShapeKeeper pricing</h1>
+                <div class="heart" aria-hidden="true">❤️</div>
+                <h1 id="donateTitle">Support ShapeKeeper</h1>
                 <p>
-                    Levels <strong>1–19 are free</strong>. A single payment unlocks levels
-                    <strong>20–100</strong> — one purchase, every level, no subscription.
+                    ShapeKeeper is <strong>free to play</strong> — all <strong>100 levels</strong>
+                    and online multiplayer are open.
                 </p>
                 <p>
-                    There is no tip jar. The game is funded by that one unlock, so nothing here
-                    is a donation and nothing is tax-deductible. Buying the unlock does not grant
-                    perks, status or priority support beyond the levels themselves.
+                    Voluntary support is optional. Supporting ShapeKeeper never grants gameplay
+                    perks, extra points, or priority status.
                 </p>
-                <p>
-                    The checkout opens as soon as the payment provider finishes approving the
-                    store. If you already have a licence key, enter it on the Levels screen.
-                </p>
+
+                <div class="tip-platforms">
+                    <form class="paypal-donation" id="paypalDonationForm" novalidate>
+                        <label for="paypalDonationAmount">
+                            Donate with PayPal (USD)
+                            <select id="paypalDonationAmount" name="amount_usd">
+                                <option value="1.00">$1</option>
+                                <option value="3.00" selected>$3</option>
+                                <option value="5.00">$5</option>
+                                <option value="10.00">$10</option>
+                            </select>
+                        </label>
+                        <button class="button" id="paypalDonationButton" type="submit" disabled>
+                            Donate with PayPal
+                        </button>
+                        <p id="paypalDonationStatus" role="status">
+                            PayPal donations are not enabled yet. The game stays free either way.
+                        </p>
+                    </form>
+
+                    <section class="wise-donation" id="wiseDonation" aria-labelledby="wiseDonationTitle">
+                        <h2 id="wiseDonationTitle">Wise tip (manual)</h2>
+                        <img
+                            id="wiseDonationQr"
+                            src="/assets/wise-tip-qr.png"
+                            alt="Wise QR code for tipping ShapeKeeper"
+                            width="180"
+                            height="180"
+                        />
+                        <a
+                            class="wise-link"
+                            id="wiseDonationLink"
+                            href="#"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >Open Wise tip link</a>
+                        <p class="tip-note">
+                            Manual transfer via Wise. ShapeKeeper cannot verify it in-game.
+                            Gives no gameplay advantages or special standing — the game stays free.
+                        </p>
+                    </section>
+                </div>
+
                 <a class="button" href="/"> Back to the game </a>
                 <p class="note">
                     Please do not send card numbers, bank details, or passwords by email.
@@ -156,5 +332,8 @@
                 <a class="secondary" href="/">Keep playing →</a>
             </section>
         </main>
+        <script src="/config.js"></script>
+        <script src="/scripts/donation-paypal.js" defer></script>
+        <script src="/scripts/donation-wise.js" defer></script>
     </body>
 </html>

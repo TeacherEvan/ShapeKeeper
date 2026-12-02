@@ -6,6 +6,7 @@ export default defineSchema({
     rooms: defineTable({
         roomCode: v.string(), // 6-character code for joining
         passcode: v.optional(v.string()), // silly [Adjective][Animal] (e.g. "EasterPig"). Optional for pre-migration rooms.
+        isOpen: v.optional(v.boolean()), // true = open lobby (no passcode required on join); false = private room requiring passcode
         hostPlayerId: v.string(), // Session ID of the host
         // SHA-256 of the server-issued hostToken. Created in createRoom and
         // required by every host-gated mutation. Optional only because rooms
@@ -28,9 +29,11 @@ export default defineSchema({
         turnStartTime: v.optional(v.number()), // server epoch (ms) when current turn began
         turnEndTime: v.optional(v.number()), // server epoch (ms) when current turn ends
         turnDurationMs: v.optional(v.number()), // 0/undefined = Off; see convex/games/turnTimer.ts
+        turnTimerJobId: v.optional(v.id('_scheduled_functions')), // scheduled expireTurn job ID for cancellation
         rematchVotes: v.optional(v.array(v.string())), // sessionIds that asked for a rematch
         lastTurnClientSentAt: v.optional(v.number()), // client send timestamp of last move
         lastTurnServerReceivedAt: v.optional(v.number()), // server receipt timestamp of last move
+        completedSquareCount: v.optional(v.number()), // denormalized completed square count (avoids per-move squares.collect())
         securityVersion: v.optional(v.number()), // legacy field on pre-existing production room documents
     })
         .index('by_code', ['roomCode'])
@@ -103,7 +106,9 @@ export default defineSchema({
         key: v.string(), // e.g. "drawLine:session_abc"
         windowStart: v.number(), // server epoch (ms) when the current window began
         count: v.number(), // requests consumed in the current window
-    }).index('by_key', ['key']),
+    })
+        .index('by_key', ['key'])
+        .index('by_window_start', ['windowStart']),
     // Purchased entitlements (Lemon Squeezy). The licence key itself is never
     // stored — only its SHA-256 hash, computed by the webhook relay, plus the
     // instance id LS issues per activation. checkEntitlement returns no PII, so
@@ -123,84 +128,31 @@ export default defineSchema({
         .index('by_license_hash', ['licenseKeyHash'])
         .index('by_instance', ['instanceId'])
         .index('by_status', ['status']),
-
-    // Paid orders, recorded by the Lemon Squeezy webhook. The licence key is
-    // NEVER stored here either — only its SHA-256 hash — so this table is not
-    // a key-disclosure oracle if it is ever read. `orderId` is the join key
-    // back to Lemon Squeezy, so a refund can revoke without the key.
-    purchases: defineTable({
-        orderId: v.string(),
-        licenseKeyHash: v.string(),
-        productId: v.string(),
-        variantId: v.optional(v.string()),
-        storeId: v.string(),
-        status: v.union(v.literal('paid'), v.literal('refunded')),
-        testMode: v.optional(v.boolean()),
+    // Paystack-issued unlock licences (South Africa, low-price volume lane).
+    // Kept separate from the Lemon Squeezy entitlements so either store can be
+    // retired without migrating the other. The key is stored internally ONLY so
+    // a buyer can re-open the checkout with the same reference and see it again;
+    // no public query ever reads this table.
+    // MIGRATION STEP 1 (loosen): key and email made optional for migration.
+    // MIGRATION STEP 2: Run licences.migrateKeysPublic to clear key/email fields.
+    // MIGRATION STEP 3 (tighten): Deploy schema without key/email columns.
+    paystackLicences: defineTable({
+        keyHash: v.string(), // SHA-256 of the licence key — the validation lookup
+        key: v.optional(v.string()), // plaintext, internal-only (never exposed by a public query) — optional for migration
+        reference: v.string(), // Paystack transaction reference (idempotency key)
+        email: v.optional(v.string()), // optional for migration
+        amountKobo: v.number(),
+        status: v.union(v.literal('active'), v.literal('revoked')),
         createdAt: v.number(),
-        refundedAt: v.optional(v.number()),
+        revokedAt: v.optional(v.number()),
     })
-        .index('by_license_hash', ['licenseKeyHash'])
-        .index('by_order', ['orderId'])
-        .index('by_status', ['status']),
-
-    // Ozow Instant EFT payments. Separate from Lemon Squeezy because the flow
-    // is bank-to-bank with no licence keys. The Ozow transaction id is the
-    // authoritative reference. We store the raw request hash for idempotency.
-    ozowPayments: defineTable({
-        transactionId: v.string(), // Ozow's unique transaction identifier
-        payId: v.string(), // Ozow's payId (merchant reference)
-        amountCents: v.number(), // Amount in ZAR cents
-        currency: v.string(), // "ZAR"
-        status: v.union(
-            v.literal('pending'),
-            v.literal('completed'),
-            v.literal('failed'),
-            v.literal('cancelled')
-        ),
-        paymentMethod: v.optional(v.string()), // "EFT", "PayShap", etc.
-        bankName: v.optional(v.string()), // "Capitec", "Standard Bank", etc.
-        customerEmail: v.optional(v.string()),
-        customerName: v.optional(v.string()),
-        game: v.string(), // "shapekeeper", "devils-delight", etc.
-        productId: v.string(), // Internal product identifier
-        testMode: v.optional(v.boolean()),
-        rawRequestHash: v.string(), // SHA-256 of raw webhook body for idempotency
+        .index('by_key_hash', ['keyHash'])
+        .index('by_reference', ['reference']),
+    // Refund tombstones. A refund webhook can arrive before any licence exists;
+    // the marker stops a later out-of-order charge.success from minting an
+    // active licence for money that was already returned.
+    paystackRefunds: defineTable({
+        reference: v.string(),
         createdAt: v.number(),
-        completedAt: v.optional(v.number()),
-    })
-        .index('by_transaction', ['transactionId'])
-        .index('by_pay_id', ['payId'])
-        .index('by_status', ['status'])
-        .index('by_raw_hash', ['rawRequestHash']),
-
-    // PayPal Orders v2 payments. Separate because the flow uses PayPal's
-    // REST API and webhooks. The PayPal order ID is the authoritative reference.
-    paypalPayments: defineTable({
-        orderId: v.string(), // Internal order ID (UUID)
-        paypalOrderId: v.string(), // PayPal's order ID
-        amountCents: v.number(), // Amount in settlement currency cents (USD)
-        currency: v.string(), // Settlement currency (e.g., "USD")
-        displayAmountCents: v.optional(v.number()), // Display amount in display currency cents
-        displayCurrency: v.optional(v.string()), // Display currency (e.g., "ZAR")
-        status: v.union(
-            v.literal('pending'),
-            v.literal('approved'),
-            v.literal('completed'),
-            v.literal('failed'),
-            v.literal('cancelled')
-        ),
-        paymentMethod: v.optional(v.string()), // "paypal", "card", etc.
-        payerEmail: v.optional(v.string()),
-        payerName: v.optional(v.string()),
-        game: v.string(), // "shapekeeper", "devils-delight", etc.
-        productId: v.string(), // Internal product identifier
-        testMode: v.optional(v.boolean()),
-        rawRequestHash: v.optional(v.string()), // SHA-256 of raw webhook body for idempotency
-        createdAt: v.number(),
-        completedAt: v.optional(v.number()),
-    })
-        .index('by_paypal_order', ['paypalOrderId'])
-        .index('by_order_id', ['orderId'])
-        .index('by_status', ['status'])
-        .index('by_raw_hash', ['rawRequestHash']),
+    }).index('by_reference', ['reference']),
 });

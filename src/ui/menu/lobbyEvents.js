@@ -12,11 +12,24 @@ import { showScreen } from '../ScreenTransition.js';
 import { showToast } from '../Toast.js';
 
 let openLobbiesCleanup = null;
-let turnDurationDebounceTimer = null;
+let playerNameDebounceTimer = null;
+let playerColorDebounceTimer = null;
 
 function stopOpenLobbiesSubscription() {
     openLobbiesCleanup?.();
     openLobbiesCleanup = null;
+}
+
+export function clearLobbyTimers() {
+    stopOpenLobbiesSubscription();
+    if (playerNameDebounceTimer) {
+        clearTimeout(playerNameDebounceTimer);
+        playerNameDebounceTimer = null;
+    }
+    if (playerColorDebounceTimer) {
+        clearTimeout(playerColorDebounceTimer);
+        playerColorDebounceTimer = null;
+    }
 }
 
 const STORAGE_KEY_NAME = 'shapekeeper.playerName';
@@ -39,6 +52,57 @@ function setStoredPlayerName(name) {
     } catch {
         // Ignore localStorage quota or access errors
     }
+}
+
+function promptRoomPasscode() {
+    const overlay = document.getElementById('passcodeModalOverlay');
+    const form = document.getElementById('passcodeModalForm');
+    const input = document.getElementById('passcodeModalInput');
+    const cancelBtn = document.getElementById('passcodeModalCancel');
+
+    if (!overlay || !form || !input || !cancelBtn) {
+        if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+            return Promise.resolve(
+                window.prompt('This lobby is private. Enter the room passcode:')
+            );
+        }
+        return Promise.resolve(null);
+    }
+
+    return new Promise((resolve) => {
+        const prevFocus = document.activeElement;
+        let done = false;
+
+        const finish = (val) => {
+            if (done) return;
+            done = true;
+            overlay.hidden = true;
+            form.removeEventListener('submit', onSubmit);
+            cancelBtn.removeEventListener('click', onCancel);
+            document.removeEventListener('keydown', onKeydown, true);
+            prevFocus?.focus?.();
+            resolve(val);
+        };
+
+        const onSubmit = (e) => {
+            e.preventDefault();
+            finish(input.value.trim() || null);
+        };
+        const onCancel = () => finish(null);
+        const onKeydown = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                finish(null);
+            }
+        };
+
+        input.value = '';
+        overlay.hidden = false;
+        form.addEventListener('submit', onSubmit);
+        cancelBtn.addEventListener('click', onCancel);
+        document.addEventListener('keydown', onKeydown, true);
+        input.focus();
+    });
 }
 
 function getBrowserPlayerName() {
@@ -70,39 +134,53 @@ export function bindLobbyEvents(deps) {
         }
     });
 
-    document.getElementById('createGameBtn').addEventListener('click', async () => {
-        const { lobbyManager } = getState();
-        const playerNameInput = document.getElementById('playerName');
-        const playerName = playerNameInput?.value.trim() || getStoredPlayerName() || 'Host';
-        setStoredPlayerName(playerName);
-        if (playerNameInput) playerNameInput.value = playerName;
-        const gridSize = lobbyManager.gridSize || 5;
+    let creatingRoom = false;
+    const createGameBtn = document.getElementById('createGameBtn');
+    createGameBtn.addEventListener('click', async () => {
+        if (creatingRoom) return;
+        creatingRoom = true;
+        createGameBtn.disabled = true;
+        try {
+            const { lobbyManager } = getState();
+            const playerNameInput = document.getElementById('playerName');
+            const playerName = playerNameInput?.value.trim() || getStoredPlayerName() || 'Host';
+            setStoredPlayerName(playerName);
+            if (playerNameInput) playerNameInput.value = playerName;
+            const gridSize = lobbyManager.gridSize || 5;
 
-        if (window.ShapeKeeperConvex) {
-            setStartupState(STARTUP_STATES.CREATING_OR_JOINING_ROOM, { visible: false });
-            showToast('Creating room...', 'info', 2000);
-            const result = await window.ShapeKeeperConvex.createRoom(playerName, gridSize, false);
+            if (window.ShapeKeeperConvex) {
+                setStartupState(STARTUP_STATES.CREATING_OR_JOINING_ROOM, { visible: false });
+                showToast('Creating room...', 'info', 2000);
+                const result = await window.ShapeKeeperConvex.createRoom(
+                    playerName,
+                    gridSize,
+                    false
+                );
 
-            if (result.error) {
-                showToast('Error: ' + result.error, 'error');
-                return;
+                if (result.error) {
+                    showToast('Error: ' + result.error, 'error');
+                    return;
+                }
+
+                subscribeToRoomUpdates();
+                setStartupState(STARTUP_STATES.ROOM_SUBSCRIBED, { visible: false });
+
+                lobbyManager.roomCode = result.roomCode;
+                lobbyManager.isHost = true;
+                if (result.passcode) {
+                    lobbyManager.setIdentity({ passcode: result.passcode });
+                }
+                showToast('Lobby created', 'success', 4000);
+            } else {
+                lobbyManager.createRoom(playerName);
             }
 
-            subscribeToRoomUpdates();
-            setStartupState(STARTUP_STATES.ROOM_SUBSCRIBED, { visible: false });
-
-            lobbyManager.roomCode = result.roomCode;
-            lobbyManager.isHost = true;
-            if (result.passcode) {
-                lobbyManager.setIdentity({ passcode: result.passcode });
-            }
-            showToast('Lobby created', 'success', 4000);
-        } else {
-            lobbyManager.createRoom(playerName);
+            updateLobbyUI();
+            showScreen('lobbyScreen');
+        } finally {
+            creatingRoom = false;
+            createGameBtn.disabled = false;
         }
-
-        updateLobbyUI();
-        showScreen('lobbyScreen');
     });
 
     document.getElementById('joinGameBtn').addEventListener('click', () => {
@@ -160,8 +238,6 @@ export function bindLobbyEvents(deps) {
         });
     }
 
-    let playerUpdateDebounceTimer = null;
-
     /**
      * Join a specific lobby by its (internal) room code. Used by the lobby
      * browser entries and the ?join= deep link.
@@ -184,6 +260,16 @@ export function bindLobbyEvents(deps) {
         const result = await window.ShapeKeeperConvex.joinRoom(roomCode, effectiveName, passcode);
 
         if (result.error) {
+            if (
+                !passcode &&
+                typeof result.error === 'string' &&
+                result.error.toLowerCase().includes('passcode')
+            ) {
+                const entered = await promptRoomPasscode();
+                if (entered && entered.trim()) {
+                    return joinLobbyByCode(roomCode, effectiveName, entered.trim());
+                }
+            }
             showToast('Error: ' + result.error, 'error');
             return;
         }
@@ -259,33 +345,26 @@ export function bindLobbyEvents(deps) {
             previousTimerValue = lobbyTimerSelect.value;
         });
         lobbyTimerSelect.addEventListener('change', async (event) => {
+            const { lobbyManager } = getState();
+            if (!lobbyManager.isHost) return;
             const newValue = event.target.value;
+            const durationMs = Number(newValue);
             if (window.ShapeKeeperConvex) {
-                const result = await window.ShapeKeeperConvex.updateTurnDuration(Number(newValue));
+                const result = await window.ShapeKeeperConvex.updateTurnDuration(durationMs);
                 if (result?.error) {
                     showToast('Error: ' + result.error, 'error');
                     lobbyTimerSelect.value = previousTimerValue;
                     return;
                 }
+                lobbyManager.turnDurationMs = durationMs;
+                lobbyManager.turnDurationSeconds = Math.round(durationMs / 1000);
                 previousTimerValue = newValue;
-            }
-        });
-    }
-
-    const copyCodeBtn = document.getElementById('copyCodeBtn');
-    if (copyCodeBtn) {
-        copyCodeBtn.addEventListener('click', () => {
-            const code = document.getElementById('roomCode')?.textContent;
-            if (code) {
-                navigator.clipboard.writeText(code).then(() => {
-                    copyCodeBtn.textContent = '✓';
-                    copyCodeBtn.classList.add('copied');
-                    showToast('Room code copied to clipboard!', 'success', 2000);
-                    setTimeout(() => {
-                        copyCodeBtn.textContent = '📋';
-                        copyCodeBtn.classList.remove('copied');
-                    }, 2000);
-                });
+                showToast(
+                    durationMs === 0
+                        ? 'Turn timer disabled'
+                        : `Turn timer set to ${Math.round(durationMs / 1000)}s`,
+                    'success'
+                );
             }
         });
     }
@@ -297,55 +376,22 @@ export function bindLobbyEvents(deps) {
             const inviteUrl = lobbyManager.buildInviteUrl
                 ? lobbyManager.buildInviteUrl()
                 : `${window.location.origin}/?join=${lobbyManager.roomCode}`;
-            if (navigator.clipboard) {
-                navigator.clipboard.writeText(inviteUrl).then(() => {
-                    copyInviteLinkBtn.textContent = '✓ Link Copied!';
-                    showToast('Invite link copied!', 'success');
-                    setTimeout(() => {
-                        copyInviteLinkBtn.textContent = '🔗 Copy Invite Link';
-                    }, 2000);
-                });
+            if (navigator.clipboard?.writeText) {
+                navigator.clipboard
+                    .writeText(inviteUrl)
+                    .then(() => {
+                        copyInviteLinkBtn.textContent = '✓ Link Copied!';
+                        showToast('Invite link copied!', 'success');
+                        setTimeout(() => {
+                            copyInviteLinkBtn.textContent = 'Copy Invite';
+                        }, 2000);
+                    })
+                    .catch(() => {
+                        showToast(`Share invite link: ${inviteUrl}`, 'info', 9000);
+                    });
+            } else {
+                showToast(`Share invite link: ${inviteUrl}`, 'info', 9000);
             }
-        });
-    }
-
-    // Allowed Time (free-form seconds input, host only). Debounced change
-    // handler pushes to the server; the server validates (0-600, whole
-    // numbers) and the next room snapshot re-renders the input.
-    const turnDurationInput = document.getElementById('lobbyTurnDuration');
-    if (turnDurationInput) {
-        turnDurationInput.addEventListener('change', async () => {
-            const { lobbyManager } = getState();
-            if (!lobbyManager.isHost) return;
-
-            const raw = turnDurationInput.value.trim();
-            // Empty or 0 = no limit
-            const seconds = raw === '' || parseInt(raw, 10) === 0 ? 0 : parseInt(raw, 10);
-
-            if (raw !== '' && (!Number.isInteger(seconds) || seconds < 0)) {
-                showToast('Allowed Time must be a whole number of seconds (0 = no limit)', 'error');
-                turnDurationInput.value =
-                    lobbyManager.turnDurationSeconds > 0
-                        ? String(lobbyManager.turnDurationSeconds)
-                        : '0';
-                return;
-            }
-
-            if (turnDurationDebounceTimer) clearTimeout(turnDurationDebounceTimer);
-            turnDurationDebounceTimer = setTimeout(async () => {
-                if (window.ShapeKeeperConvex) {
-                    const result = await window.ShapeKeeperConvex.updateTurnDuration(seconds);
-                    if (result?.error) {
-                        showToast('Error: ' + result.error, 'error');
-                        return;
-                    }
-                    lobbyManager.turnDurationSeconds = seconds;
-                    showToast(
-                        seconds === 0 ? 'Turn timer disabled' : `Allowed Time set to ${seconds}s`,
-                        'success'
-                    );
-                }
-            }, 300);
         });
     }
 
@@ -357,8 +403,8 @@ export function bindLobbyEvents(deps) {
         updateLobbyUI();
 
         if (window.ShapeKeeperConvex) {
-            if (playerUpdateDebounceTimer) clearTimeout(playerUpdateDebounceTimer);
-            playerUpdateDebounceTimer = setTimeout(async () => {
+            if (playerNameDebounceTimer) clearTimeout(playerNameDebounceTimer);
+            playerNameDebounceTimer = setTimeout(async () => {
                 await window.ShapeKeeperConvex.updatePlayer({ name: newName });
             }, 250);
         }
@@ -371,8 +417,8 @@ export function bindLobbyEvents(deps) {
         updateLobbyUI();
 
         if (window.ShapeKeeperConvex) {
-            if (playerUpdateDebounceTimer) clearTimeout(playerUpdateDebounceTimer);
-            playerUpdateDebounceTimer = setTimeout(async () => {
+            if (playerColorDebounceTimer) clearTimeout(playerColorDebounceTimer);
+            playerColorDebounceTimer = setTimeout(async () => {
                 await window.ShapeKeeperConvex.updatePlayer({ color: newColor });
             }, 250);
         }

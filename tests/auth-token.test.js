@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     generateHostToken,
@@ -110,9 +110,26 @@ describe('isAuthorisedHost', () => {
         expect(isAuthorisedHost(newRoom, 'session_abc', 'hash_xyz')).toBe(true);
     });
 
-    it('accepts legacy room with matching sessionId (no token required)', () => {
-        expect(isAuthorisedHost(legacyRoom, 'session_abc', undefined)).toBe(true);
-        expect(isAuthorisedHost(legacyRoom, 'session_abc', 'irrelevant')).toBe(true);
+    it('accepts legacy room with matching sessionId inside the grandfather window', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+            expect(isAuthorisedHost(legacyRoom, 'session_abc', undefined)).toBe(true);
+            expect(isAuthorisedHost(legacyRoom, 'session_abc', 'irrelevant')).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('rejects legacy room with matching sessionId after the cutover (SEC-03)', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2027-02-01T00:00:00Z'));
+            expect(isAuthorisedHost(legacyRoom, 'session_abc', undefined)).toBe(false);
+            expect(isAuthorisedHost(legacyRoom, 'session_abc', 'irrelevant')).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('rejects legacy room with wrong sessionId even if a token is presented', () => {

@@ -19,12 +19,44 @@ interface MakeDbOptions {
 
 function makeDb(options: MakeDbOptions = {}) {
     const { room = null, players = [] } = options;
+    const rateStore = new Map<string, any>();
     return {
         get: async (_id: string) => room,
-        query: vi.fn((_tableName: string) => ({
-            withIndex: () => ({ collect: async () => players }),
-        })),
-        patch: vi.fn(async () => true),
+        query: vi.fn((tableName: string) => {
+            if (tableName === 'rateLimits') {
+                return {
+                    withIndex: (_idx: string, buildFilter: any) => {
+                        const filterArgs: any = {};
+                        buildFilter({
+                            eq: (k: string, v: any) => {
+                                filterArgs[k] = v;
+                            },
+                        });
+                        return {
+                            first: async () => {
+                                for (const row of rateStore.values()) {
+                                    if (row.key === filterArgs.key) return row;
+                                }
+                                return null;
+                            },
+                        };
+                    },
+                };
+            }
+            return {
+                withIndex: () => ({ collect: async () => players }),
+            };
+        }),
+        insert: vi.fn(async (_table: string, doc: any) => {
+            const id = `rl_${rateStore.size + 1}`;
+            rateStore.set(id, { _id: id, ...doc });
+            return id;
+        }),
+        patch: vi.fn(async (id: string, patch: any) => {
+            const row = rateStore.get(id);
+            if (row) Object.assign(row, patch);
+            return true;
+        }),
     } as any;
 }
 
@@ -93,5 +125,22 @@ describe('mutations/startGame', () => {
             hostToken: 'wrong-token',
         });
         expect(badToken).toEqual({ error: 'Invalid host token' });
+    });
+
+    it('rejects a legacy room after the cutover even with a matching sessionId (SEC-03)', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2027-02-01T00:00:00Z'));
+            const room = { _id: 'r1', hostPlayerId: 'host', status: 'lobby', turnDurationMs: 15000 };
+            const db = makeDb({ room, players: [{ isReady: true }, { isReady: true }] });
+            const res = await (startGame as any)._handler(
+                { db, scheduler: { runAt: vi.fn() } },
+                { roomId: 'r1', sessionId: 'host' }
+            );
+            expect(res).toEqual({ error: 'Only the host can start the game' });
+            expect(db.patch).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

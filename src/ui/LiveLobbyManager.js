@@ -26,8 +26,8 @@ export class LiveLobbyManager {
         this.players = []; // [{sessionId, name, color, isReady, isConnected, playerIndex}]
         this.isHost = false;
         this.gridSize = 5;
-        this.turnDurationSeconds = 10; // Allowed Time: lava-timer countdown per turn (0 = no limit)
-        this.turnDurationMs = 10000;
+        this.turnDurationSeconds = 15; // Allowed Time: lava-timer countdown per turn (0 = no limit)
+        this.turnDurationMs = 15000;
         this.partyMode = false;
         this.status = 'idle'; // 'idle' | 'lobby' | 'playing' | 'finished'
         this._unsubscribe = null;
@@ -63,10 +63,17 @@ export class LiveLobbyManager {
                     isReady: p.isReady,
                     isConnected: p.isConnected,
                     playerIndex: p.playerIndex,
-                    isHost: p.sessionId === this.hostSessionId,
+                    isYou: Boolean(
+                        p.isYou || (this.mySessionId && p.sessionId === this.mySessionId)
+                    ),
+                    isHost: Boolean(
+                        p.isHost || (this.hostSessionId && p.sessionId === this.hostSessionId)
+                    ),
                 }));
-            const me = this.players.find((p) => p.sessionId === this.mySessionId);
-            this.isHost = me ? me.isHost : false;
+            const me = this.players.find(
+                (p) => p.isYou || (this.mySessionId && p.sessionId === this.mySessionId)
+            );
+            this.isHost = typeof room?.isHost === 'boolean' ? room.isHost : Boolean(me?.isHost);
         }
     }
 
@@ -106,6 +113,11 @@ export class LiveLobbyManager {
     /**
      * Build the invite URL for the current lobby. Safe to call before the room
      * is fully set up — returns null when roomCode is missing.
+     *
+     * The private-lobby passcode is deliberately NOT included in invite links:
+     * it is a capability token and must not leak into clipboard/history/referrers.
+     * The join flow prompts for it separately when a room requires one.
+     *
      * @param {object} [opts]
      * @param {string} [opts.base] Override the base URL (defaults to window.location.origin).
      * @returns {string|null}
@@ -115,7 +127,6 @@ export class LiveLobbyManager {
         const origin = base || (typeof window !== 'undefined' ? window.location.origin : '');
         if (!origin) return null;
         const params = new URLSearchParams({ join: this.roomCode });
-        if (this.passcode) params.set('passcode', this.passcode);
         return `${origin.replace(/\/$/, '')}/?${params.toString()}`;
     }
 
@@ -159,12 +170,16 @@ export class LiveLobbyManager {
     }
 
     updateMyName(name) {
-        const me = this.players.find((p) => p.sessionId === this.mySessionId);
+        const me = this.players.find(
+            (p) => p.isYou || (this.mySessionId && p.sessionId === this.mySessionId)
+        );
         if (me && typeof name === 'string') me.name = name;
     }
 
     updateMyColor(color) {
-        const me = this.players.find((p) => p.sessionId === this.mySessionId);
+        const me = this.players.find(
+            (p) => p.isYou || (this.mySessionId && p.sessionId === this.mySessionId)
+        );
         if (me && typeof color === 'string') me.color = color;
     }
 }

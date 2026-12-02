@@ -1,5 +1,8 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { handleAuthoritativeGameState } from '../src/ui/menu/syncHandlers.js';
+import {
+    handleAuthoritativeGameState,
+    resetTurnClockController,
+} from '../src/ui/menu/syncHandlers.js';
 
 // Minimal stubs for the deps `handleAuthoritativeGameState` reads.
 function makeDeps(overrides = {}) {
@@ -99,6 +102,67 @@ describe('handleAuthoritativeGameState — online game completion', () => {
 
         expect(game.showWinner).not.toHaveBeenCalled();
         expect(game.gameOverHandled).toBeUndefined();
+    });
+
+    it('rebinds turnClockController when a new match game instance starts', () => {
+        const game1 = makeGame();
+        const game2 = makeGame();
+        const now = Date.now();
+        const playing = {
+            players: [
+                { playerIndex: 0, score: 0 },
+                { playerIndex: 1, score: 0 },
+            ],
+            lines: [],
+            squares: [],
+            room: {
+                status: 'playing',
+                currentPlayerIndex: 0,
+                turnEndTime: now + 15000,
+                turnDurationMs: 15000,
+            },
+        };
+
+        handleAuthoritativeGameState(playing, makeDeps({ game: game1 }));
+        expect(game1.turnRemainingMs).toBeGreaterThan(0);
+
+        resetTurnClockController();
+        expect(game1.turnRemainingMs).toBeNull();
+
+        handleAuthoritativeGameState(playing, makeDeps({ game: game2 }));
+        expect(game2.turnRemainingMs).toBeGreaterThan(0);
+        expect(game1.turnRemainingMs).toBeNull();
+    });
+
+    it('syncs 4-player online scores, names, colors, and multiplierRevealed on reconnect', () => {
+        const g = makeGame();
+        g.revealedMultipliers = new Set();
+        const fourPlayerState = {
+            players: [
+                { playerIndex: 0, score: 2, name: 'Ada', color: '#FF5C5C' },
+                { playerIndex: 1, score: 3, name: 'Bob', color: '#3B82F6' },
+                { playerIndex: 2, score: 7, name: 'Cleo', color: '#10B981' },
+                { playerIndex: 3, score: 1, name: 'Dan', color: '#F59E0B' },
+            ],
+            lines: [],
+            squares: [
+                {
+                    squareKey: '0,0',
+                    playerIndex: 2,
+                    multiplier: { type: 'multiplier', value: 2 },
+                    multiplierRevealed: true,
+                },
+            ],
+            room: { status: 'playing', currentPlayerIndex: 2 },
+        };
+
+        handleAuthoritativeGameState(fourPlayerState, makeDeps({ game: g }));
+
+        expect(g.playerCount).toBe(4);
+        expect(g.scores[3]).toBe(7);
+        expect(g.playerNames[3]).toBe('Cleo');
+        expect(g.playerColors[3]).toBe('#10B981');
+        expect(g.revealedMultipliers.has('0,0')).toBe(true);
     });
 });
 

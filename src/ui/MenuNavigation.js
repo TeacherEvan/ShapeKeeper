@@ -6,8 +6,13 @@
 import { DotsAndBoxesGame } from '../../dots-and-boxes-game.js';
 import { announceAlert, announceStatus } from './AccessibilityAnnouncer.js';
 import { bindMenuEventHandlers } from './menu/eventBindings.js';
+import { clearLobbyTimers } from './menu/lobbyEvents.js';
 import { updateLobbyUI as renderLobbyUI } from './menu/lobbyView.js';
-import { handleAuthoritativeGameState, handleRoomStateUpdate } from './menu/syncHandlers.js';
+import {
+    handleAuthoritativeGameState,
+    handleRoomStateUpdate,
+    resetTurnClockController,
+} from './menu/syncHandlers.js';
 import {
     STARTUP_COPY,
     STARTUP_STATES,
@@ -181,6 +186,28 @@ function hasActiveMultiplayerSession() {
     );
 }
 
+function updateConnectionChip(state, active) {
+    const chip = document.getElementById('connectionStatusChip');
+    if (!chip) return;
+    chip.classList.remove('is-connected', 'is-reconnecting', 'is-disconnected');
+    if (!active) {
+        chip.hidden = true;
+        chip.textContent = '';
+        return;
+    }
+    chip.hidden = false;
+    if (state === 'reconnecting') {
+        chip.textContent = '◌ Reconnecting…';
+        chip.classList.add('is-reconnecting');
+    } else if (state === 'disconnected') {
+        chip.textContent = '✕ Offline';
+        chip.classList.add('is-disconnected');
+    } else {
+        chip.textContent = '● Online';
+        chip.classList.add('is-connected');
+    }
+}
+
 function ensureConnectionStateMonitoring() {
     if (connectionStateCleanup || !window.ShapeKeeperConvex?.onConnectionStateChange) {
         return;
@@ -188,7 +215,9 @@ function ensureConnectionStateMonitoring() {
 
     connectionStateCleanup = window.ShapeKeeperConvex.onConnectionStateChange(
         async (newState, oldState) => {
-            if (newState === oldState || !hasActiveMultiplayerSession()) {
+            const active = hasActiveMultiplayerSession();
+            updateConnectionChip(newState, Boolean(game?.isMultiplayer && active));
+            if (newState === oldState || !active) {
                 return;
             }
 
@@ -227,6 +256,7 @@ function refreshConnectionStateMonitoring() {
 
 function resetStartupState({ preserveLastRoomState = false } = {}) {
     multiplayerStartup.reset({ preserveLastRoomState });
+    updateConnectionChip('disconnected', false);
 
     setStartupState(STARTUP_STATES.IDLE, {
         visible: false,
@@ -268,6 +298,8 @@ async function teardownMultiplayerSession({
     }
 
     lobbyManager.leaveRoom();
+    clearLobbyTimers();
+    resetTurnClockController();
     setActiveGame(null);
     resetStartupState({ preserveLastRoomState });
     showScreen(targetScreen);
@@ -309,8 +341,20 @@ function initializeMultiplayerGame(roomState) {
         deferInitialReady: true,
     });
     multiplayerGame.isMultiplayer = true;
+    multiplayerGame.isOnline = true;
     multiplayerGame.myPlayerNumber = myIndex + 1;
     multiplayerGame.isHost = resolvedIsHost;
+    multiplayerGame.playerCount = Math.max(2, sortedPlayers.length);
+    multiplayerGame.playerColors = {};
+    multiplayerGame.playerNames = {};
+    sortedPlayers.forEach((player, idx) => {
+        const num = (player.playerIndex ?? idx) + 1;
+        multiplayerGame.playerColors[num] =
+            player.color || (num === 1 ? player1Color : player2Color);
+        multiplayerGame.playerNames[num] = player.name || `Player ${num}`;
+        multiplayerGame.scores[num] = player.score || 0;
+        multiplayerGame.displayedScores[num] = player.score || 0;
+    });
     setActiveGame(multiplayerGame);
     game.uiManager.displayLoadingSkeleton(true);
 
@@ -421,7 +465,7 @@ export function initializeMenuNavigation() {
 /**
  * Update lobby UI with current state
  */
-export function updateLobbyUI() {
+function updateLobbyUI() {
     renderLobbyUI(lobbyManager);
 }
 

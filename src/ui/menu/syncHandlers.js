@@ -7,9 +7,25 @@ import { createTurnClockController } from '../../timing/turn-clock-controller.js
 import { showScreen } from '../ScreenTransition.js';
 import { announceStatus } from '../AccessibilityAnnouncer.js';
 
-// turnClockController is module-scoped, reset on new match.
+// turnClockController is bound per active game instance and reset on teardown.
 let turnClockController = null;
+let turnClockGame = null;
 let announcedRematchVote = false;
+
+// A promoted host has no hostToken yet (leaveRoom clears the departed
+// host's token hash). Bootstrap one once per room — the mutation is
+// one-shot and refuses if a token already exists, so this is safe even for
+// the original host, but we avoid a redundant round-trip per snapshot.
+const hostTokenClaimAttempted = new Set();
+
+export function resetTurnClockController() {
+    turnClockController?.clear();
+    turnClockController = null;
+    turnClockGame = null;
+    if (typeof window !== 'undefined') {
+        window.ShapeKeeperTurnClock = null;
+    }
+}
 
 export function handleRoomStateUpdate(roomState, deps) {
     const {
@@ -33,9 +49,7 @@ export function handleRoomStateUpdate(roomState, deps) {
         resetStartupState();
         clearSubscriptions({ room: true, gameState: true });
         setActiveGame(null);
-        turnClockController?.clear();
-        turnClockController = null;
-        window.ShapeKeeperTurnClock = null;
+        resetTurnClockController();
         showToast('Room no longer exists', 'warning');
         lobbyManager.leaveRoom();
         showScreen('mainMenuScreen');
@@ -60,10 +74,12 @@ export function handleRoomStateUpdate(roomState, deps) {
     lobbyManager.gridSize = effectiveRoomState.gridSize;
     // Allowed Time: mirror the room's configured turn countdown (seconds)
     // into the lobby manager so the control reflects it for everyone.
-    if (typeof effectiveRoomState.turnDurationSeconds === 'number') {
-        lobbyManager.turnDurationSeconds = effectiveRoomState.turnDurationSeconds;
-    } else if (typeof effectiveRoomState.turnDurationMs === 'number') {
+    if (typeof effectiveRoomState.turnDurationMs === 'number') {
+        lobbyManager.turnDurationMs = effectiveRoomState.turnDurationMs;
         lobbyManager.turnDurationSeconds = Math.round(effectiveRoomState.turnDurationMs / 1000);
+    } else if (typeof effectiveRoomState.turnDurationSeconds === 'number') {
+        lobbyManager.turnDurationSeconds = effectiveRoomState.turnDurationSeconds;
+        lobbyManager.turnDurationMs = effectiveRoomState.turnDurationSeconds * 1000;
     }
 
     const mySessionId = window.ShapeKeeperConvex?.getSessionId?.();
@@ -84,6 +100,28 @@ export function handleRoomStateUpdate(roomState, deps) {
               );
     const previousGameIsHost = game?.isMultiplayer ? game.isHost : null;
     lobbyManager.isHost = nextIsHost;
+
+    // SEC-03 follow-up: a host promoted by `leaveRoom` has no token. Claim
+    // one before any host-gated mutation can be called (notably after the
+    // legacy cutover, where sessionId alone is no longer sufficient).
+    const roomKey = effectiveRoomState._id;
+    if (nextIsHost && roomKey && !hostTokenClaimAttempted.has(roomKey)) {
+        Promise.resolve(window.ShapeKeeperConvex?.claimHostToken?.())
+            .then((result) => {
+                // A token means success; so does "already issued", which means
+                // one exists. Only then stop retrying for this room.
+                const claimed =
+                    typeof result?.hostToken === 'string' && result.hostToken.length > 0;
+                const alreadyIssued = result?.error === 'Host token already issued';
+                if (claimed || alreadyIssued) {
+                    hostTokenClaimAttempted.add(roomKey);
+                }
+            })
+            .catch(() => {
+                // Best effort: a failed claim leaves the room unmarked so a
+                // later snapshot can retry it.
+            });
+    }
 
     lobbyManager.myPlayerId = myPlayer?._id || null;
     lobbyManager.isReady = myPlayer?.isReady || false;
@@ -130,8 +168,14 @@ export function handleRoomStateUpdate(roomState, deps) {
 
     const lobbyTurnTimer = document.getElementById('lobbyTurnTimer');
     if (lobbyTurnTimer) {
-        lobbyTurnTimer.value = String(effectiveRoomState.turnDurationMs ?? 0);
-        lobbyTurnTimer.disabled = !effectiveRoomState.isHost;
+        const resolvedMs =
+            typeof effectiveRoomState.turnDurationMs === 'number'
+                ? effectiveRoomState.turnDurationMs
+                : typeof effectiveRoomState.turnDurationSeconds === 'number'
+                  ? effectiveRoomState.turnDurationSeconds * 1000
+                  : 15000;
+        lobbyTurnTimer.value = String(resolvedMs);
+        lobbyTurnTimer.disabled = !nextIsHost;
     }
 
     const readyBtn = document.getElementById('readyBtn');
@@ -182,10 +226,14 @@ export function handleAuthoritativeGameState(gameState, deps) {
     game.currentPlayer = serverPlayerIndex + 1;
 
     // FR-2 / FR-3: feed authoritative turn timing into the clock controller and
-    // keep the live countdown on the game object.
-    if (!turnClockController) {
+    // rebind cleanly whenever a new match/game instance starts.
+    if (!turnClockController || turnClockGame !== game) {
+        turnClockController?.clear();
         turnClockController = createTurnClockController(game);
-        window.ShapeKeeperTurnClock = turnClockController;
+        turnClockGame = game;
+        if (typeof window !== 'undefined') {
+            window.ShapeKeeperTurnClock = turnClockController;
+        }
     }
     turnClockController.onAuthoritativeRoom(gameState.room);
     turnClockController.tick();
@@ -212,8 +260,11 @@ export function handleAuthoritativeGameState(gameState, deps) {
         if (game.squareTaps) game.squareTaps = {};
         game.revealedMultipliers?.clear?.();
         game.claimedCells?.clear?.();
-        game.scores[1] = 0;
-        game.scores[2] = 0;
+        const resetCount = Math.max(2, game.playerCount || gameState.players?.length || 2);
+        for (let pNum = 1; pNum <= resetCount; pNum += 1) {
+            game.scores[pNum] = 0;
+            if (game.displayedScores) game.displayedScores[pNum] = 0;
+        }
         const btn = document.getElementById('playAgain');
         if (btn) {
             btn.disabled = false;
@@ -227,7 +278,9 @@ export function handleAuthoritativeGameState(gameState, deps) {
             game.lines.add(line.lineKey);
 
             const displayPlayerIndex =
-                line.playerIndex === 2 ? DotsAndBoxesGame.POPULATE_PLAYER_ID : line.playerIndex + 1;
+                line.playerIndex === -1
+                    ? DotsAndBoxesGame.POPULATE_PLAYER_ID
+                    : line.playerIndex + 1;
 
             game.lineOwners.set(line.lineKey, displayPlayerIndex);
 
@@ -291,29 +344,44 @@ export function handleAuthoritativeGameState(gameState, deps) {
             if (game.squareTaps) {
                 game.squareTaps[key] = square.taps ?? 0;
             }
+            if (square.multiplierRevealed && game.revealedMultipliers) {
+                game.revealedMultipliers.add(key);
+            }
 
             game.triggerSquareAnimation(key, square.playerIndex + 1);
             game.playSquareSound(game.comboCount);
-        } else if (game.squareTaps && (square.taps ?? 0) > (game.squareTaps[key] ?? 0)) {
-            // The square was already known to us, but a NEW tap has landed.
-            // Update the local counter (so the renderer can show ✋) and
-            // refresh the effective multiplier from the server so the next
-            // reveal uses the right value. We do NOT trigger a re-animation
-            // — taps should feel snappy and lightweight, not a re-claim.
-            game.squareTaps[key] = square.taps ?? 0;
-            if (square.effectiveMultiplier) {
-                game.squareMultipliers[key] = {
-                    type: square.effectiveMultiplier.type,
-                    value: square.effectiveMultiplier.value,
-                };
+        } else {
+            if (square.multiplierRevealed && game.revealedMultipliers) {
+                game.revealedMultipliers.add(key);
+            }
+            if (game.squareTaps && (square.taps ?? 0) > (game.squareTaps[key] ?? 0)) {
+                game.squareTaps[key] = square.taps ?? 0;
+                if (square.effectiveMultiplier) {
+                    game.squareMultipliers[key] = {
+                        type: square.effectiveMultiplier.type,
+                        value: square.effectiveMultiplier.value,
+                    };
+                }
             }
         }
     });
 
-    const p1 = gameState.players?.find((player) => player.playerIndex === 0);
-    const p2 = gameState.players?.find((player) => player.playerIndex === 1);
-    game.scores[1] = p1?.score || 0;
-    game.scores[2] = p2?.score || 0;
+    const syncedPlayers = gameState.players || [];
+    game.playerCount = Math.max(2, syncedPlayers.length);
+    if (!game.playerColors) game.playerColors = {};
+    if (!game.playerNames) game.playerNames = {};
+    if (!game.displayedScores) game.displayedScores = {};
+    syncedPlayers.forEach((player, idx) => {
+        const pNum = (player.playerIndex ?? idx) + 1;
+        game.scores[pNum] = player.score || 0;
+        if (game.displayedScores[pNum] === undefined) {
+            game.displayedScores[pNum] = player.score || 0;
+        }
+        if (player.color) game.playerColors[pNum] = player.color;
+        if (player.name) game.playerNames[pNum] = player.name;
+    });
+    if (game.scores[1] === undefined) game.scores[1] = 0;
+    if (game.scores[2] === undefined) game.scores[2] = 0;
 
     game.uiManager.updatePopulateButtonVisibility();
 
@@ -339,6 +407,9 @@ export function handleAuthoritativeGameState(gameState, deps) {
     game.uiManager.updateUI();
 
     if (isFirstAuthoritativeState) {
+        if (game.options) {
+            game.options.deferInitialReady = false;
+        }
         game.uiManager.displayLoadingSkeleton(false);
         setStartupState(STARTUP_STATES.IN_MATCH, { visible: false });
         showToast('Live match synchronized!', 'success', 2000);

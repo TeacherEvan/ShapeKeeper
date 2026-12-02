@@ -1,8 +1,7 @@
 import { checkForCompletedSquares } from './squares';
-import { validateLineKey } from './line_validation';
-import { isTurnExpired } from './turn_deadline';
-import { computeTurnEndTime, resolveTurnDurationMs } from './turn_duration';
-import { armTurnTimer } from './turnTimer';
+import { validateLineKey } from './lineValidation';
+import { isTurnExpired } from './turnDeadline';
+import { armTurnTimer, cancelTurnTimer, normalizeTurnDuration } from './turnTimer';
 import { getAllLineKeys, pickRandomFreeLine } from './shared';
 import { log, errorLog, warn } from '../log';
 import { checkRateLimit } from '../rateLimit';
@@ -57,24 +56,36 @@ export async function applyLineForPlayer(
     }
 
     const totalSquares = (room.gridSize - 1) * (room.gridSize - 1);
-    const allSquares = await ctx.db
-        .query('squares')
-        .withIndex('by_room', (q: any) => q.eq('roomId', room._id))
-        .collect();
+    let completedSquareCount: number;
+    if (typeof room.completedSquareCount === 'number') {
+        completedSquareCount = room.completedSquareCount + completedSquares.length;
+    } else {
+        const allSquares = await ctx.db
+            .query('squares')
+            .withIndex('by_room', (q: any) => q.eq('roomId', room._id))
+            .collect();
+        completedSquareCount = allSquares.length;
+    }
 
-    const isGameOver = allSquares.length >= totalSquares;
+    const isGameOver = completedSquareCount >= totalSquares;
 
     log('[applyLineForPlayer] Game progress', {
-        completedSquares: allSquares.length,
+        completedSquares: completedSquareCount,
         totalSquares,
         isGameOver,
     });
 
     if (isGameOver) {
-        await ctx.db.patch(room._id, {
+        await cancelTurnTimer(ctx, room);
+        const finishPatch: Record<string, unknown> = {
             status: 'finished',
+            completedSquareCount,
+            turnStartTime: undefined,
+            turnEndTime: undefined,
             updatedAt: Date.now(),
-        });
+        };
+        if (room.turnTimerJobId) finishPatch.turnTimerJobId = undefined;
+        await ctx.db.patch(room._id, finishPatch);
         log('[applyLineForPlayer] Game over', {
             roomId: room._id,
             finalScores: sortedPlayers.map((player: any) => ({
@@ -92,10 +103,18 @@ export async function applyLineForPlayer(
 
     const serverReceivedAt = Date.now();
     const timingPatch: any = {
-        lastTurnClientSentAt: clientSentAt ?? null,
         lastTurnServerReceivedAt: serverReceivedAt,
+        completedSquareCount,
         updatedAt: serverReceivedAt,
     };
+    // `rooms.lastTurnClientSentAt` is v.optional(v.number()): Convex accepts a
+    // missing field but rejects `null`. Scheduled turn expiry has no client
+    // timestamp, so omit the key instead of writing null — otherwise the whole
+    // mutation rolls back, the deadline never advances and the sweep retries it
+    // forever (2026-11-23 free-tier burn).
+    if (typeof clientSentAt === 'number' && Number.isFinite(clientSentAt)) {
+        timingPatch.lastTurnClientSentAt = clientSentAt;
+    }
 
     const nextIndex =
         completedSquares.length === 0
@@ -157,6 +176,23 @@ export async function drawLineHandler(ctx: any, args: any) {
         return { error: 'Game not in progress' };
     }
 
+    const players = await ctx.db
+        .query('players')
+        .withIndex('by_room', (q: any) => q.eq('roomId', args.roomId))
+        .collect();
+
+    const callingPlayer = players.find((p: any) => p.sessionId === args.sessionId);
+    if (!callingPlayer) {
+        log('[drawLine] Error: Caller not in room', {
+            roomId: args.roomId,
+            sessionId: args.sessionId,
+        });
+        return { error: 'Not a player in this room' };
+    }
+
+    const sortedPlayers = players.sort((a: any, b: any) => a.playerIndex - b.playerIndex);
+    const currentPlayer = sortedPlayers[room.currentPlayerIndex];
+
     // Authoritative server-side turn deadline. The browser renders the
     // countdown, but a hostile client could bypass that and call this
     // mutation directly; the server must enforce the window itself.
@@ -167,16 +203,9 @@ export async function drawLineHandler(ctx: any, args: any) {
     // is never stalled by a frozen or hostile client. Skipping is only
     // possible when a time limit is configured (duration > 0).
     if (isTurnExpired(room)) {
-        const turnDurationMs = resolveTurnDurationMs(room);
+        const turnDurationMs = normalizeTurnDuration(room.turnDurationMs);
         if (turnDurationMs > 0) {
-            const skipPlayers = await ctx.db
-                .query('players')
-                .withIndex('by_room', (q: any) => q.eq('roomId', args.roomId))
-                .collect();
-            const sortedSkipPlayers = skipPlayers.sort(
-                (a: any, b: any) => a.playerIndex - b.playerIndex
-            );
-            const timedOutPlayer = sortedSkipPlayers[room.currentPlayerIndex];
+            const timedOutPlayer = sortedPlayers[room.currentPlayerIndex];
             if (timedOutPlayer) {
                 const drawnLines = await ctx.db
                     .query('lines')
@@ -192,7 +221,7 @@ export async function drawLineHandler(ctx: any, args: any) {
                         ctx,
                         room,
                         timedOutPlayer,
-                        sortedSkipPlayers,
+                        sortedPlayers,
                         autoLine
                     );
                     warn('[drawLine] Turn expired — random auto-line drawn', {
@@ -224,14 +253,6 @@ export async function drawLineHandler(ctx: any, args: any) {
         });
         return { error: 'Invalid line' };
     }
-
-    const players = await ctx.db
-        .query('players')
-        .withIndex('by_room', (q: any) => q.eq('roomId', args.roomId))
-        .collect();
-
-    const sortedPlayers = players.sort((a: any, b: any) => a.playerIndex - b.playerIndex);
-    const currentPlayer = sortedPlayers[room.currentPlayerIndex];
 
     log('[drawLine] Turn validation', {
         currentPlayerIndex: room.currentPlayerIndex,

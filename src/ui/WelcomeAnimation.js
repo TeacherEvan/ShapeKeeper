@@ -6,10 +6,36 @@
  * @module ui/WelcomeAnimation
  */
 
-import { LevelsProgress } from './LevelsProgress.js';
+import { LevelsProgress, getVisibleSpriteCount } from './LevelsProgress.js';
 import { SpriteFireworksManager, advanceSpriteLifecycle } from './SpriteFireworks.js';
 import { SPRITE_PALETTES, hexToRgbChannels } from './sprite-palette.js';
+import { SpriteSparks } from './sprite-sparks.js';
+import { drawSphereSprite } from './sprite-sphere.js';
 import { SpriteTrail, TRAIL_CAPACITY, TRAIL_MAX_SEGMENT } from './sprite-trail.js';
+
+/**
+ * All sprite physics were tuned per *frame* at 60 Hz. Stepping on a fixed
+ * clock keeps 90/120/144 Hz phones from running the playground at 1.5-2.4x
+ * speed (and with half-length motion trails).
+ */
+export const PHYSICS_STEP_MS = 1000 / 60;
+/** Accept frames up to this early so 60 Hz timer jitter never drops a step. */
+const STEP_JITTER_MS = 2;
+/** Catch-up cap after a hitch: never spiral into a burst of updates. */
+const MAX_STEPS_PER_FRAME = 2;
+/** Pointer travel (px) beyond which a press is a swipe, not a tap. */
+export const TAP_SLOP_PX = 14;
+/** Number of musical zones across the screen; mirrors the pentatonic scale. */
+const NOTE_ZONES = 10;
+/** Scale a grabbed sprite swells to; the spring overshoots it on release. */
+const GRAB_SCALE = 1.7;
+
+/** Spectrum hue (degrees) for a screen x, quantised to the sound's note zones. */
+export function hueForX(x, width) {
+    if (!(width > 0)) return 0;
+    const zone = Math.min(NOTE_ZONES - 1, Math.max(0, Math.floor((x / width) * NOTE_ZONES)));
+    return Math.round((zone / (NOTE_ZONES - 1)) * 300);
+}
 
 export class WelcomeAnimation {
     constructor() {
@@ -17,11 +43,8 @@ export class WelcomeAnimation {
         this.ctx = this.canvas.getContext('2d');
         this.floatingParticles = [];
         const levelsState = LevelsProgress.getState();
-        // Default 120 sprites on launch until first Levels game is played;
-        // once Levels is triggered, only displayed obtained sprites (starting at 1).
-        this.particleCount = levelsState.levelsTriggered
-            ? Math.max(1, levelsState.spritesObtained)
-            : 120;
+        // Sprites shown on home and side screens strictly reflect collected count (min 1, max 300).
+        this.particleCount = getVisibleSpriteCount(levelsState);
         this.animationFrameId = null;
         this.isDimmed = false;
         this.fireworksManager = new SpriteFireworksManager();
@@ -32,52 +55,249 @@ export class WelcomeAnimation {
         this.mousePosition = { x: -1000, y: -1000 };
         this.mouseInfluenceRadius = 200;
         this.connectionDistance = 140;
-        this.particleTypes = ['circle', 'square', 'triangle', 'diamond'];
+        this.particleTypes = ['sphere'];
         // Full-spectrum sprite ink, one family per hue band. Lives in
         // ui/sprite-palette so the hue/contrast contract is unit-testable.
         this.colorPalette = SPRITE_PALETTES;
         // Canvas clear colour + constellation link ink per theme. These mirror the
         // cosmic substrate tokens in styles/cosmic-identity.css so the animated
         // canvas never tints the page off-brand.
-        this.canvasTint = { light: '244, 241, 255', dark: '3, 6, 17' };
-        this.constellationInk = { light: '10, 109, 149', dark: '0, 240, 255' };
+        this.canvasTint = { light: '247, 244, 236', dark: '11, 14, 20' };
+        this.constellationInk = { light: '29, 78, 216', dark: '245, 183, 39' };
 
         this.activePointers = new Map();
         this.grabbedSprites = new Map();
         this.ripples = [];
+        this.sparks = new SpriteSparks();
+        this.stepAccumulator = 0;
+        this._nextParticleId = 0;
+        this._neighborBuffer = [];
+        this._boundListeners = [];
+        this.celestialStars = [];
+        this.isPaused = false;
+        this.isScreenPaused = false;
+        this.isDestroyed = false;
+        this._motionMediaQuery =
+            typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+                ? window.matchMedia('(prefers-reduced-motion: reduce)')
+                : null;
+        this.reducedMotion = Boolean(this._motionMediaQuery?.matches);
         this.onInteractionCallback = null;
 
         this.initializeCanvas();
         this.createParticles();
-        this.startAnimationLoop();
+        if (this.reducedMotion) {
+            this.renderParticles();
+        } else {
+            this.startAnimationLoop();
+        }
 
-        window.addEventListener('resize', () => this.handleViewportResize());
-        this.canvas.addEventListener('mousemove', (e) => this.handleMouseMove(e));
-        this.canvas.addEventListener('mouseleave', () => this.handleMouseLeave());
-        this.canvas.addEventListener('touchmove', (e) => this.handleTouchMove(e), {
+        this._addListener(window, 'resize', () => this.handleViewportResize());
+        this._addListener(this.canvas, 'mousemove', (e) => this.handleMouseMove(e));
+        this._addListener(this.canvas, 'mouseleave', () => this.handleMouseLeave());
+        this._addListener(this.canvas, 'touchmove', (e) => this.handleTouchMove(e), {
             passive: true,
         });
-        this.canvas.addEventListener('touchend', () => this.handleMouseLeave());
+        this._addListener(this.canvas, 'touchend', () => this.handleMouseLeave());
+        this._addListener(this.canvas, 'pointerdown', (e) => this.handlePointerDown(e));
+        this._addListener(window, 'pointermove', (e) => this.handlePointerMove(e));
+        this._addListener(window, 'pointerup', (e) => this.handlePointerUp(e));
+        this._addListener(window, 'pointercancel', (e) => this.handlePointerUp(e));
 
-        this.canvas.addEventListener('pointerdown', (e) => this.handlePointerDown(e));
-        window.addEventListener('pointermove', (e) => this.handlePointerMove(e));
-        window.addEventListener('pointerup', (e) => this.handlePointerUp(e));
-        window.addEventListener('pointercancel', (e) => this.handlePointerUp(e));
+        this._addListener(document, 'visibilitychange', () => {
+            if (document.hidden) {
+                this.pause();
+            } else if (!this.isScreenPaused && !this.reducedMotion) {
+                this.resume();
+            }
+        });
+
+        this._addListener(window, 'shapekeeper:themeChanged', () => {
+            this.recolorForCurrentTheme();
+        });
+
+        this._addListener(window, 'shapekeeper:screenChanged', (e) => {
+            const screenId = e?.detail?.screenId;
+            if (!screenId) return;
+            if (screenId === 'mainMenuScreen') {
+                if (this.canvas?.id !== 'welcomeCanvas') {
+                    this.transitionToMainMenu();
+                }
+                this.isScreenPaused = false;
+                if (!this.reducedMotion && !document.hidden) {
+                    this.resume();
+                } else {
+                    this.renderParticles();
+                }
+            } else if (screenId === 'gameScreen') {
+                this.isScreenPaused = false;
+                if (!this.reducedMotion && !document.hidden) {
+                    this.resume();
+                }
+            } else {
+                this.isScreenPaused = true;
+                this.pause();
+            }
+        });
+
+        if (
+            this._motionMediaQuery &&
+            typeof this._motionMediaQuery.addEventListener === 'function'
+        ) {
+            this._addListener(this._motionMediaQuery, 'change', (e) => {
+                this.reducedMotion = Boolean(e?.matches);
+                if (this.reducedMotion) {
+                    this.pause();
+                    this.renderParticles();
+                } else if (!this.isScreenPaused && !document.hidden) {
+                    this.resume();
+                }
+            });
+        }
+    }
+
+    _addListener(target, type, handler, options) {
+        if (!target || typeof target.addEventListener !== 'function') return;
+        target.addEventListener(type, handler, options);
+        this._boundListeners.push({ target, type, handler, options });
     }
 
     initializeCanvas() {
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
         this.canvas.width = window.innerWidth * dpr;
         this.canvas.height = window.innerHeight * dpr;
         this.canvas.style.width = window.innerWidth + 'px';
         this.canvas.style.height = window.innerHeight + 'px';
-        this.ctx.scale(dpr, dpr);
+        if (typeof this.ctx.setTransform === 'function') {
+            this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        } else {
+            this.ctx.scale(dpr, dpr);
+        }
         this.logicalWidth = window.innerWidth;
         this.logicalHeight = window.innerHeight;
+        this.initCelestialStars();
         this.initializeSpatialPartitioning();
     }
 
+    /**
+     * Seed 48 deterministic pinprick starlight points for the celestial stage.
+     * Allocated only on init/resize so the render loop pays zero GC cost.
+     */
+    initCelestialStars() {
+        const w = this.logicalWidth || 800;
+        const h = this.logicalHeight || 600;
+        let seed = ((Math.round(w) * 73856093) ^ (Math.round(h) * 19349663)) >>> 0 || 1337;
+        const rand = () => {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            return seed / 4294967296;
+        };
+
+        this.celestialStars = [];
+        for (let i = 0; i < 48; i++) {
+            this.celestialStars.push({
+                x: rand() * w,
+                y: rand() * h,
+                r: 0.6 + rand() * 0.9,
+                alpha: 0.08 + rand() * 0.24,
+                phase: rand() * Math.PI * 2,
+                gold: i % 5 === 0,
+            });
+        }
+    }
+
+    /**
+     * Draw subtle ambient starlight and two concentric rotating astrolabe rings
+     * centered on the stage. Uses short ticks only (<= 8px) and respects
+     * prefers-reduced-motion as well as the dimmed gameplay canvas state.
+     */
+    drawCelestialStage(ctx) {
+        const w = this.logicalWidth;
+        const h = this.logicalHeight;
+        if (!(w > 0) || !(h > 0) || !ctx) return;
+
+        const dark = this.isDarkTheme();
+        const dimScale = this.isDimmed ? 0.6 : 1;
+        const t = this.reducedMotion ? 0 : (this.lastFrameTime || 0) * 0.001;
+        const goldRgb = dark ? '245, 183, 39' : '140, 85, 0';
+        const cobaltRgb = dark ? '92, 155, 255' : '29, 78, 216';
+
+        for (let i = 0; i < this.celestialStars.length; i++) {
+            const s = this.celestialStars[i];
+            const twinkle = this.reducedMotion ? 1 : 0.72 + 0.28 * Math.sin(t * 1.4 + s.phase);
+            const a = s.alpha * twinkle * dimScale * (dark ? 1 : 0.65);
+            ctx.fillStyle = s.gold
+                ? `rgba(${goldRgb}, ${a})`
+                : dark
+                  ? `rgba(226, 232, 240, ${a})`
+                  : `rgba(${cobaltRgb}, ${a * 0.85})`;
+            ctx.beginPath?.();
+            ctx.arc?.(s.x, s.y, s.r, 0, Math.PI * 2);
+            ctx.fill?.();
+        }
+
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const minDim = Math.min(w, h);
+        const rOuter = minDim * 0.44;
+        const rInner = minDim * 0.3;
+        const angle = this.reducedMotion ? 0 : (this.lastFrameTime || 0) * 0.000045;
+
+        ctx.save?.();
+        ctx.translate?.(cx, cy);
+
+        ctx.fillStyle = `rgba(${cobaltRgb}, ${(dark ? 0.035 : 0.03) * dimScale})`;
+        ctx.beginPath?.();
+        ctx.arc?.(0, 0, rInner * 1.08, 0, Math.PI * 2);
+        ctx.fill?.();
+
+        ctx.save?.();
+        ctx.rotate?.(angle);
+        ctx.setLineDash?.([3, 9]);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = `rgba(${goldRgb}, ${(dark ? 0.12 : 0.13) * dimScale})`;
+        ctx.beginPath?.();
+        ctx.arc?.(0, 0, rOuter, 0, Math.PI * 2);
+        ctx.stroke?.();
+        ctx.setLineDash?.([]);
+        ctx.restore?.();
+
+        ctx.save?.();
+        ctx.rotate?.(-angle * 1.4);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = `rgba(${cobaltRgb}, ${(dark ? 0.11 : 0.11) * dimScale})`;
+        ctx.beginPath?.();
+        ctx.arc?.(0, 0, rInner, 0, Math.PI * 2);
+        ctx.stroke?.();
+
+        for (let k = 0; k < 6; k++) {
+            const theta = (k * Math.PI) / 3;
+            const cos = Math.cos(theta);
+            const sin = Math.sin(theta);
+            ctx.strokeStyle = `rgba(${goldRgb}, ${(dark ? 0.18 : 0.16) * dimScale})`;
+            ctx.beginPath?.();
+            ctx.moveTo?.(cos * (rInner - 4), sin * (rInner - 4));
+            ctx.lineTo?.(cos * (rInner + 4), sin * (rInner + 4));
+            ctx.stroke?.();
+
+            ctx.fillStyle = `rgba(${k % 2 === 0 ? goldRgb : cobaltRgb}, ${(dark ? 0.24 : 0.22) * dimScale})`;
+            ctx.beginPath?.();
+            ctx.arc?.(cos * rInner, sin * rInner, 2.2, 0, Math.PI * 2);
+            ctx.fill?.();
+        }
+        ctx.restore?.();
+
+        ctx.restore?.();
+    }
+
+    clearAllParticleTrails() {
+        if (!Array.isArray(this.floatingParticles)) return;
+        for (const p of this.floatingParticles) {
+            p.trail?.clear?.();
+        }
+    }
+
     handleViewportResize() {
+        this.clearAllParticleTrails();
         this.initializeCanvas();
     }
 
@@ -109,27 +329,32 @@ export class WelcomeAnimation {
         }
     }
 
-    getNeighboringParticles(particle) {
+    getNeighboringParticles(particle, out = this._neighborBuffer) {
         const gridX = Math.floor(particle.x / this.partitionCellSize);
         const gridY = Math.floor(particle.y / this.partitionCellSize);
-        const neighbors = [];
+        out.length = 0;
 
         for (let dy = -1; dy <= 1; dy++) {
+            const ny = gridY + dy;
+            if (ny < 0 || ny >= this.gridRows) continue;
+            const row = this.spatialPartitionGrid[ny];
             for (let dx = -1; dx <= 1; dx++) {
                 const nx = gridX + dx;
-                const ny = gridY + dy;
-                if (nx >= 0 && nx < this.gridCols && ny >= 0 && ny < this.gridRows) {
-                    neighbors.push(...this.spatialPartitionGrid[ny][nx]);
+                if (nx < 0 || nx >= this.gridCols) continue;
+                const cell = row[nx];
+                for (let k = 0; k < cell.length; k++) {
+                    out.push(cell[k]);
                 }
             }
         }
 
-        return neighbors;
+        return out;
     }
 
     transitionToGameScreen() {
         const gameCanvas = document.getElementById('gameBackgroundCanvas');
         if (gameCanvas) {
+            this.clearAllParticleTrails();
             this.canvas = gameCanvas;
             this.ctx = gameCanvas.getContext('2d');
             this.isDimmed = true;
@@ -140,6 +365,7 @@ export class WelcomeAnimation {
     transitionToMainMenu() {
         const welcomeCanvas = document.getElementById('welcomeCanvas');
         if (welcomeCanvas) {
+            this.clearAllParticleTrails();
             this.canvas = welcomeCanvas;
             this.ctx = welcomeCanvas.getContext('2d');
             this.isDimmed = false;
@@ -154,7 +380,11 @@ export class WelcomeAnimation {
         this.transitionToMainMenu();
     }
 
-    createSingleParticle() {
+    /**
+     * @param {{spawn?: boolean}} [opts] spawn=true grows the sprite in with an
+     *   elastic pop instead of appearing at full size.
+     */
+    createSingleParticle({ spawn = false } = {}) {
         const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         const palette = this.colorPalette[isDark ? 'dark' : 'light'];
         const colorSet = palette[Math.floor(Math.random() * palette.length)];
@@ -165,6 +395,7 @@ export class WelcomeAnimation {
         else color = colorSet.accent;
 
         return {
+            id: ++this._nextParticleId,
             x: Math.random() * this.logicalWidth,
             y: Math.random() * this.logicalHeight,
             vx: (Math.random() - 0.5) * 1.5,
@@ -174,15 +405,17 @@ export class WelcomeAnimation {
             // Pre-parsed channels: the draw loop builds rgba() strings every
             // frame, so never parse the hex on the hot path.
             rgb: hexToRgbChannels(color),
-            size: 2 + Math.random() * 3,
-            baseSize: 2 + Math.random() * 3,
-            type: this.particleTypes[Math.floor(Math.random() * this.particleTypes.length)],
+            size: 3.6 + Math.random() * 2.6,
+            baseSize: 3.6 + Math.random() * 2.6,
+            type: 'sphere',
             neighborhoodRadius: 120,
             maxSpeed: 1.8,
             maxForce: 0.04,
             trail: new SpriteTrail(TRAIL_CAPACITY),
             pulsePhase: Math.random() * Math.PI * 2,
             pulseSpeed: 0.02 + Math.random() * 0.03,
+            pop: spawn && !this.reducedMotion ? 0 : 1,
+            popV: 0,
         };
     }
 
@@ -195,45 +428,67 @@ export class WelcomeAnimation {
     syncWithLevelsProgress() {
         const state = LevelsProgress.getState();
         this.isEasterEggActive = LevelsProgress.isEasterEggUnlocked(state);
-        if (state.levelsTriggered) {
-            const targetCount = Math.max(1, state.spritesObtained);
-            this.particleCount = targetCount;
-            while (this.floatingParticles.length > targetCount) {
-                this.floatingParticles.pop();
-            }
-            while (this.floatingParticles.length < targetCount) {
-                this.floatingParticles.push(this.createSingleParticle());
-            }
+        const targetCount = getVisibleSpriteCount(state);
+        this.particleCount = targetCount;
+        while (this.floatingParticles.length > targetCount) {
+            this.releaseIfGrabbed(this.floatingParticles.pop());
+        }
+        while (this.floatingParticles.length < targetCount) {
+            this.floatingParticles.push(this.createSingleParticle({ spawn: true }));
         }
     }
 
     setSideScreenActive(active) {
         this.isSideScreenActive = active;
-        const state = LevelsProgress.getState();
-        const targetCount = active
-            ? 120
-            : state.levelsTriggered
-              ? Math.max(1, state.spritesObtained)
-              : 120;
+        this.syncWithLevelsProgress();
+    }
 
-        this.particleCount = targetCount;
-        while (this.floatingParticles.length < targetCount) {
-            this.floatingParticles.push(this.createSingleParticle());
+    /** Drop any pointer still holding a sprite that just left the flock. */
+    releaseIfGrabbed(particle) {
+        if (!particle?.isGrabbed) return;
+        for (const [id, grab] of this.grabbedSprites) {
+            if (grab.particle === particle) this.grabbedSprites.delete(id);
         }
-        while (this.floatingParticles.length > targetCount) {
-            this.floatingParticles.pop();
+        particle.isGrabbed = false;
+    }
+
+    recolorForCurrentTheme() {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const palette = this.colorPalette[isDark ? 'dark' : 'light'];
+        if (!Array.isArray(palette) || palette.length === 0) return;
+
+        for (let i = 0; i < this.floatingParticles.length; i++) {
+            const p = this.floatingParticles[i];
+            const colorSet = palette[i % palette.length];
+            const variant = i % 3;
+            const nextColor =
+                variant === 0
+                    ? colorSet.primary
+                    : variant === 1
+                      ? colorSet.secondary
+                      : colorSet.accent;
+            p.color = nextColor;
+            p.baseColor = nextColor;
+            p.rgb = hexToRgbChannels(nextColor);
+        }
+        if (this.isPaused || this.reducedMotion) {
+            this.renderParticles();
         }
     }
 
     applyFlockingBehavior(particle) {
-        let separation = { x: 0, y: 0 };
-        let alignment = { x: 0, y: 0 };
-        let cohesion = { x: 0, y: 0 };
+        let sepX = 0;
+        let sepY = 0;
+        let alignX = 0;
+        let alignY = 0;
+        let cohX = 0;
+        let cohY = 0;
         let neighborCount = 0;
 
         const nearbyParticles = this.getNeighboringParticles(particle);
 
-        for (let other of nearbyParticles) {
+        for (let i = 0; i < nearbyParticles.length; i++) {
+            const other = nearbyParticles[i];
             if (other === particle) continue;
 
             const dx = other.x - particle.x;
@@ -247,15 +502,15 @@ export class WelcomeAnimation {
                 const dist = Math.sqrt(distSq);
 
                 if (dist < 30) {
-                    separation.x -= dx / dist;
-                    separation.y -= dy / dist;
+                    sepX -= dx / dist;
+                    sepY -= dy / dist;
                 }
 
-                alignment.x += other.vx;
-                alignment.y += other.vy;
+                alignX += other.vx;
+                alignY += other.vy;
 
-                cohesion.x += other.x;
-                cohesion.y += other.y;
+                cohX += other.x;
+                cohY += other.y;
             }
         }
 
@@ -273,23 +528,23 @@ export class WelcomeAnimation {
         }
 
         if (neighborCount > 0) {
-            alignment.x /= neighborCount;
-            alignment.y /= neighborCount;
+            alignX /= neighborCount;
+            alignY /= neighborCount;
 
-            cohesion.x = cohesion.x / neighborCount - particle.x;
-            cohesion.y = cohesion.y / neighborCount - particle.y;
+            cohX = cohX / neighborCount - particle.x;
+            cohY = cohY / neighborCount - particle.y;
         }
 
         const separationWeight = 1.8;
         const alignmentWeight = 1.0;
         const cohesionWeight = 0.8;
 
-        particle.vx += separation.x * separationWeight * particle.maxForce;
-        particle.vy += separation.y * separationWeight * particle.maxForce;
-        particle.vx += alignment.x * alignmentWeight * particle.maxForce * 0.1;
-        particle.vy += alignment.y * alignmentWeight * particle.maxForce * 0.1;
-        particle.vx += cohesion.x * cohesionWeight * particle.maxForce * 0.01;
-        particle.vy += cohesion.y * cohesionWeight * particle.maxForce * 0.01;
+        particle.vx += sepX * separationWeight * particle.maxForce;
+        particle.vy += sepY * separationWeight * particle.maxForce;
+        particle.vx += alignX * alignmentWeight * particle.maxForce * 0.1;
+        particle.vy += alignY * alignmentWeight * particle.maxForce * 0.1;
+        particle.vx += cohX * cohesionWeight * particle.maxForce * 0.01;
+        particle.vy += cohY * cohesionWeight * particle.maxForce * 0.01;
 
         const speed = Math.sqrt(particle.vx * particle.vx + particle.vy * particle.vy);
         if (speed > particle.maxSpeed) {
@@ -301,7 +556,37 @@ export class WelcomeAnimation {
     updateParticlePositions() {
         this.updateSpatialPartitionGrid();
 
+        const nowTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        for (const ptr of this.activePointers.values()) {
+            const heldDuration = nowTime - ptr.startTime;
+            const travelled = Math.hypot(
+                ptr.x - (ptr.startX ?? ptr.x),
+                ptr.y - (ptr.startY ?? ptr.y)
+            );
+            if (!ptr.isSingularity && heldDuration >= 280 && travelled <= TAP_SLOP_PX) {
+                ptr.isSingularity = true;
+                this.notifyInteraction({ type: 'singularity_start', x: ptr.x, y: ptr.y });
+            }
+            if (ptr.isSingularity && Math.random() < 0.3) {
+                const angle = Math.random() * Math.PI * 2;
+                const spawnDist = 35 + Math.random() * 65;
+                this.emitSparks(
+                    ptr.x + Math.cos(angle) * spawnDist,
+                    ptr.y + Math.sin(angle) * spawnDist,
+                    this.noteInk(ptr.x),
+                    {
+                        count: 1,
+                        speed: 1.5,
+                        driftX: -Math.cos(angle) * 1.8 - Math.sin(angle) * 1.2,
+                        driftY: -Math.sin(angle) * 1.8 + Math.cos(angle) * 1.2,
+                    }
+                );
+            }
+        }
+
         for (let particle of this.floatingParticles) {
+            this.advancePop(particle);
+
             // A grabbed sprite is teleported by the pointer: its stored history
             // would smear a diagonal streak across the canvas, so drop it.
             if (particle.isGrabbed) {
@@ -313,13 +598,21 @@ export class WelcomeAnimation {
 
             this.applyFlockingBehavior(particle);
 
-            // Swirl around active pointers
+            // Swirl or gravitational singularity around active pointers
             for (const ptr of this.activePointers.values()) {
                 const dx = ptr.x - particle.x;
                 const dy = ptr.y - particle.y;
-                const distSq = dx * dx + dy * dy;
-                if (distSq < 250 * 250 && distSq > 400) {
-                    const dist = Math.sqrt(distSq);
+                const dist = Math.hypot(dx, dy);
+
+                if (ptr.isSingularity) {
+                    if (dist > 8) {
+                        const pull = Math.min(2.5, 400 / (dist + 50));
+                        const tangentX = -dy / dist;
+                        const tangentY = dx / dist;
+                        particle.vx += (dx / dist) * pull * 0.12 + tangentX * pull * 0.18;
+                        particle.vy += (dy / dist) * pull * 0.12 + tangentY * pull * 0.18;
+                    }
+                } else if (dist < 250 && dist > 20) {
                     const tangentX = -dy / dist;
                     const tangentY = dx / dist;
                     particle.vx += tangentX * 0.4 + (dx / dist) * 0.15;
@@ -333,8 +626,10 @@ export class WelcomeAnimation {
                 const dy = particle.y - ripple.y;
                 const dist = Math.hypot(dx, dy);
                 if (Math.abs(dist - ripple.radius) < 30 && dist > 0) {
-                    particle.vx += (dx / dist) * 1.8;
-                    particle.vy += (dy / dist) * 1.8;
+                    // The shove fades with the wave, so late rings only nudge.
+                    const push = 1.8 * Math.max(0, 1 - (ripple.t ?? 0));
+                    particle.vx += (dx / dist) * push;
+                    particle.vy += (dy / dist) * push;
                 }
             }
 
@@ -342,7 +637,7 @@ export class WelcomeAnimation {
             particle.y += particle.vy;
 
             particle.pulsePhase += particle.pulseSpeed;
-            particle.size = particle.baseSize * (0.8 + 0.2 * Math.sin(particle.pulsePhase));
+            particle.size = particle.baseSize * (0.92 + 0.08 * Math.sin(particle.pulsePhase));
 
             // Edge wrap is a teleport. Restart the trail so the jump is never
             // stroked as a line across the whole canvas.
@@ -351,15 +646,56 @@ export class WelcomeAnimation {
             }
         }
 
-        // Update ripples
+        // Update ripples: ease-out expansion (fast start, soft landing) with a
+        // matching fade, instead of a constant-speed linear ring.
         for (let i = this.ripples.length - 1; i >= 0; i--) {
             const r = this.ripples[i];
-            r.radius += 4.5;
-            r.alpha -= 0.02;
-            if (r.alpha <= 0 || r.radius >= r.maxRadius) {
+            r.t = (r.t ?? 0) + 0.03;
+            const t = Math.min(1, r.t);
+            const eased = 1 - Math.pow(1 - t, 3);
+            r.radius = 2 + (r.maxRadius - 2) * eased;
+            r.alpha = (r.baseAlpha ?? 0.85) * Math.pow(1 - t, 1.6);
+            if (r.t >= 1 || r.alpha <= 0.005) {
                 this.ripples.splice(i, 1);
             }
         }
+
+        this.sparks.update();
+    }
+
+    /**
+     * Damped spring on the sprite's scale: swells when grabbed, overshoots
+     * and settles when released, and pops in elastically when spawned.
+     */
+    advancePop(particle) {
+        if (typeof particle.pop !== 'number') {
+            particle.pop = 1;
+            particle.popV = 0;
+        }
+        if (this.reducedMotion) {
+            particle.pop = 1;
+            particle.popV = 0;
+            return;
+        }
+        const target = particle.isGrabbed ? GRAB_SCALE : 1;
+        particle.popV = ((particle.popV || 0) + (target - particle.pop) * 0.22) * 0.72;
+        particle.pop = Math.max(0, particle.pop + particle.popV);
+    }
+
+    isDarkTheme() {
+        return document.documentElement.getAttribute('data-theme') === 'dark';
+    }
+
+    /** Note-matched ink for ripples/sparks, legible on both theme backdrops. */
+    noteInk(x, alpha = 1) {
+        const hue = hueForX(x, this.logicalWidth);
+        const lightness = this.isDarkTheme() ? 66 : 42;
+        return `hsla(${hue}, 100%, ${lightness}%, ${alpha})`;
+    }
+
+    emitSparks(x, y, color, opts) {
+        if (this.reducedMotion) return;
+        this.sparks.burst(x, y, color, opts);
     }
 
     /**
@@ -457,6 +793,8 @@ export class WelcomeAnimation {
         if (hit) {
             hit.isGrabbed = true;
             hit.trail.clear();
+            hit.popV = (hit.popV || 0) + 0.25;
+            this.emitSparks(x, y, hit.color, { count: 6, speed: 2.2 });
             this.grabbedSprites.set(e.pointerId, {
                 particle: hit,
                 lastX: x,
@@ -470,6 +808,8 @@ export class WelcomeAnimation {
             this.activePointers.set(e.pointerId, {
                 x,
                 y,
+                startX: x,
+                startY: y,
                 startTime: typeof performance !== 'undefined' ? performance.now() : Date.now(),
             });
             this.notifyInteraction({ type: 'touch', x, y, speed: 1 });
@@ -499,8 +839,19 @@ export class WelcomeAnimation {
             this.notifyInteraction({ type: 'drag', x, y, speed });
         } else if (this.activePointers.has(e.pointerId)) {
             const ptr = this.activePointers.get(e.pointerId);
+            const moveDx = x - ptr.x;
+            const moveDy = y - ptr.y;
+            const moveDist = Math.hypot(moveDx, moveDy);
             ptr.x = x;
             ptr.y = y;
+            if (moveDist > 2) {
+                this.emitSparks(x, y, this.noteInk(x), {
+                    count: 1,
+                    speed: 0.8,
+                    driftX: -moveDx * 0.08,
+                    driftY: -moveDy * 0.08,
+                });
+            }
             this.notifyInteraction({ type: 'swirl', x, y, speed: 1.2 });
         }
     }
@@ -520,12 +871,56 @@ export class WelcomeAnimation {
             grab.particle.vy = Math.max(-12, Math.min(12, grab.vy || 0));
             this.grabbedSprites.delete(e.pointerId);
             const speed = Math.hypot(grab.vx, grab.vy);
+            if (speed > 2) {
+                this.emitSparks(x, y, grab.particle.color, {
+                    count: Math.min(14, 4 + Math.round(speed)),
+                    speed: 2 + speed * 0.3,
+                    driftX: grab.vx * 0.25,
+                    driftY: grab.vy * 0.25,
+                });
+            }
             this.notifyInteraction({ type: 'fling', x, y, speed });
         } else if (this.activePointers.has(e.pointerId)) {
             const ptr = this.activePointers.get(e.pointerId);
             const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
             const heldDuration = now - ptr.startTime;
-            if (heldDuration < 280) {
+            // A page swipe that starts on empty canvas is quick too: only a press
+            // that stayed put (and was not cancelled) counts as a tap.
+            const travelled = Math.hypot(
+                ptr.x - (ptr.startX ?? ptr.x),
+                ptr.y - (ptr.startY ?? ptr.y)
+            );
+            if (ptr.isSingularity) {
+                // Supernova bloom release!
+                for (const particle of this.floatingParticles) {
+                    if (particle.isGrabbed) continue;
+                    const dx = particle.x - ptr.x;
+                    const dy = particle.y - ptr.y;
+                    const dist = Math.hypot(dx, dy) || 1;
+                    if (dist < 360) {
+                        const blast = Math.min(14, (1 - dist / 360) * 12 + 3);
+                        particle.vx = (dx / dist) * blast;
+                        particle.vy = (dy / dist) * blast;
+                        particle.popV = (particle.popV || 0) + 0.35;
+                    }
+                }
+                this.ripples.push({
+                    x: ptr.x,
+                    y: ptr.y,
+                    radius: 4,
+                    maxRadius: 280,
+                    alpha: 1.0,
+                    baseAlpha: 1.0,
+                    t: 0,
+                    hue: hueForX(ptr.x, this.logicalWidth),
+                });
+                this.emitSparks(ptr.x, ptr.y, this.noteInk(ptr.x), { count: 24, speed: 5.5 });
+                this.notifyInteraction({ type: 'supernova', x: ptr.x, y: ptr.y, speed: 5 });
+            } else if (
+                heldDuration < 280 &&
+                travelled <= TAP_SLOP_PX &&
+                e.type !== 'pointercancel'
+            ) {
                 // Quick tap on empty space -> ripple!
                 this.ripples.push({
                     x: ptr.x,
@@ -533,7 +928,11 @@ export class WelcomeAnimation {
                     radius: 2,
                     maxRadius: 180,
                     alpha: 0.85,
+                    baseAlpha: 0.85,
+                    t: 0,
+                    hue: hueForX(ptr.x, this.logicalWidth),
                 });
+                this.emitSparks(ptr.x, ptr.y, this.noteInk(ptr.x), { count: 10, speed: 3.2 });
                 this.notifyInteraction({ type: 'ripple', x: ptr.x, y: ptr.y, speed: 3 });
             }
             this.activePointers.delete(e.pointerId);
@@ -541,36 +940,12 @@ export class WelcomeAnimation {
     }
 
     drawParticleShape(ctx, particle, x, y, size, alpha) {
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = particle.color;
+        drawSphereSprite(ctx, particle, x, y, size, alpha, this.isDarkTheme());
+    }
 
-        switch (particle.type) {
-            case 'circle':
-                ctx.beginPath();
-                ctx.arc(x, y, size, 0, Math.PI * 2);
-                ctx.fill();
-                break;
-            case 'square':
-                ctx.fillRect(x - size, y - size, size * 2, size * 2);
-                break;
-            case 'triangle':
-                ctx.beginPath();
-                ctx.moveTo(x, y - size);
-                ctx.lineTo(x + size, y + size);
-                ctx.lineTo(x - size, y + size);
-                ctx.closePath();
-                ctx.fill();
-                break;
-            case 'diamond':
-                ctx.beginPath();
-                ctx.moveTo(x, y - size);
-                ctx.lineTo(x + size, y);
-                ctx.lineTo(x, y + size);
-                ctx.lineTo(x - size, y);
-                ctx.closePath();
-                ctx.fill();
-                break;
-        }
+    renderShapeGeometry(ctx, _type, size) {
+        ctx.beginPath?.();
+        ctx.arc?.(0, 0, size, 0, Math.PI * 2);
     }
 
     /** Resolve a `{ light, dark }` token map against the live document theme. */
@@ -580,16 +955,19 @@ export class WelcomeAnimation {
     }
 
     renderParticles() {
-        const baseBg = this.themedInk(this.canvasTint);
-        const fadeAlpha = this.isDimmed ? 0.25 : 0.08;
-        const bgColor = `rgba(${baseBg}, ${fadeAlpha})`;
-        this.ctx.fillStyle = bgColor;
-        // Logical units: the context is already scaled by devicePixelRatio, so
-        // canvas.width/height (device px) would over-cover and put the motion
-        // blur trail out of phase with the sprites.
-        this.ctx.fillRect(0, 0, this.logicalWidth, this.logicalHeight);
+        // Clear cleanly so the CSS radial cosmic nebula shines through in both
+        // Dark Void and Dawn Light themes; SpriteTrail already renders tapered
+        // motion trails via drawTrails().
+        if (typeof this.ctx.clearRect === 'function') {
+            this.ctx.clearRect(0, 0, this.logicalWidth, this.logicalHeight);
+        }
 
-        const particleAlpha = this.isDimmed ? 0.25 : 0.85;
+        this.drawCelestialStage(this.ctx);
+
+        // The sprite playground is the home screen and both side screens. On
+        // the game canvas even a dimmed sprite read as a stray coloured pixel,
+        // so gameplay gets a completely clean background.
+        const particleAlpha = this.isDimmed ? 0 : 0.85;
 
         // Draw connections first (behind particles)
         this.drawConnections(particleAlpha);
@@ -597,15 +975,22 @@ export class WelcomeAnimation {
         // Draw particle trails
         this.drawTrails(particleAlpha);
 
-        if (this.ripples.length > 0) {
+        if (this.ripples.length > 0) this.drawRipples();
+
+        for (const ptr of this.activePointers.values()) {
+            if (!ptr.isSingularity) continue;
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const pulse = Math.sin(now / 140) * 4;
+            const hue = hueForX(ptr.x, this.logicalWidth);
+            const lightness = this.isDarkTheme() ? 68 : 45;
             this.ctx.save();
-            for (const r of this.ripples) {
-                this.ctx.strokeStyle = `rgba(0, 240, 255, ${Math.max(0, r.alpha)})`;
-                this.ctx.lineWidth = 2.5;
-                this.ctx.beginPath();
-                this.ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
-                this.ctx.stroke();
-            }
+            this.ctx.strokeStyle = `hsla(${hue}, 100%, ${lightness}%, 0.65)`;
+            this.ctx.lineWidth = 2;
+            this.ctx.beginPath();
+            this.ctx.arc(ptr.x, ptr.y, 24 + pulse, 0, Math.PI * 2);
+            this.ctx.stroke();
+            this.ctx.fillStyle = `hsla(${hue}, 100%, ${lightness}%, 0.15)`;
+            this.ctx.fill();
             this.ctx.restore();
         }
 
@@ -616,37 +1001,80 @@ export class WelcomeAnimation {
             if (eggAlpha <= 0.01 || eggScale <= 0.01) continue;
 
             if (particle.isGrabbed) {
+                const orbitR = particle.size * 2.8 * (1 + 0.08 * Math.sin(this.lastFrameTime / 90));
                 this.ctx.save();
-                this.ctx.globalAlpha = 0.6 * particleAlpha;
+                this.ctx.globalAlpha = 0.35 * particleAlpha;
                 this.ctx.strokeStyle = particle.color;
-                this.ctx.lineWidth = 3;
-                this.ctx.shadowColor = particle.color;
-                this.ctx.shadowBlur = 20;
+                this.ctx.lineWidth = 1.2;
+                this.ctx.setLineDash?.([4, 5]);
                 this.ctx.beginPath();
-                this.ctx.arc(particle.x, particle.y, particle.size * 2.8, 0, Math.PI * 2);
+                this.ctx.arc(particle.x, particle.y, orbitR * 1.28, 0, Math.PI * 2);
+                this.ctx.stroke();
+
+                this.ctx.setLineDash?.([]);
+                this.ctx.globalAlpha = 0.72 * particleAlpha;
+                this.ctx.lineWidth = 2;
+                this.ctx.beginPath();
+                this.ctx.arc(particle.x, particle.y, orbitR, 0, Math.PI * 2);
                 this.ctx.stroke();
                 this.ctx.restore();
             }
 
+            const smallFlockBoost = this.floatingParticles.length <= 6 ? 1.22 : 1;
+            const drawnSize = particle.size * smallFlockBoost * eggScale * (particle.pop ?? 1);
             this.drawParticleShape(
                 this.ctx,
                 particle,
                 particle.x,
                 particle.y,
-                particle.size * eggScale,
+                drawnSize,
                 particleAlpha * eggAlpha
             );
         }
+
+        this.sparks.render(this.ctx, { additive: this.isDarkTheme() });
 
         if (this.isEasterEggActive && !this.isDimmed) {
             this.fireworksManager.render(this.ctx);
         }
     }
 
+    /** Note-coloured double ring with a soft fill; thins as it fades. */
+    drawRipples() {
+        const ctx = this.ctx;
+        ctx.save();
+        for (const r of this.ripples) {
+            const a = Math.max(0, r.alpha);
+            const hue = r.hue ?? hueForX(r.x, this.logicalWidth);
+            const lightness = this.isDarkTheme() ? 66 : 42;
+            const ink = (alpha) => `hsla(${hue}, 100%, ${lightness}%, ${alpha})`;
+
+            ctx.fillStyle = ink(a * 0.1);
+            ctx.beginPath();
+            ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = ink(a);
+            ctx.lineWidth = 0.8 + 2.4 * a;
+            ctx.beginPath();
+            ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.strokeStyle = ink(a * 0.5);
+            ctx.lineWidth = 0.6 + 1.2 * a;
+            ctx.beginPath();
+            ctx.arc(r.x, r.y, r.radius * 0.72, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
     drawConnections(alpha) {
         const fallbackInk = this.themedInk(this.constellationInk);
         const maxDistSq = this.connectionDistance * this.connectionDistance;
-        this.ctx.lineWidth = 0.8;
+        const arcThresholdSq = 72 * 72;
+        const t = this.reducedMotion ? 0 : (this.lastFrameTime || 0) * 0.001;
+        this.ctx.lineWidth = 0.85;
 
         for (let i = 0; i < this.floatingParticles.length; i++) {
             const p1 = this.floatingParticles[i];
@@ -656,8 +1084,10 @@ export class WelcomeAnimation {
             const linkInk = p1.rgb || fallbackInk;
             const nearby = this.getNeighboringParticles(p1);
 
-            for (let p2 of nearby) {
+            for (let j = 0; j < nearby.length; j++) {
+                const p2 = nearby[j];
                 if (p1 === p2) continue;
+                if (p1.id !== undefined && p2.id !== undefined && p1.id >= p2.id) continue;
                 if (p2.fireworksState && p2.fireworksState.phase !== 'alive') continue;
 
                 const dx = p2.x - p1.x;
@@ -665,14 +1095,23 @@ export class WelcomeAnimation {
                 const distSq = dx * dx + dy * dy;
 
                 if (distSq < maxDistSq) {
-                    // 0.34 is calibrated, not invented: with per-sprite ink the
-                    // links no longer stack into one bright cyan mass, so the
-                    // old 0.15 read as a faint wash (9.7k vivid px measured vs
-                    // 17.6k here) while the hue spread stays full-spectrum.
-                    const opacity = alpha * 0.34 * (1 - distSq / maxDistSq);
+                    const opacity = alpha * 0.36 * (1 - distSq / maxDistSq);
                     this.ctx.strokeStyle = `rgba(${linkInk}, ${opacity})`;
                     this.ctx.beginPath();
                     this.ctx.moveTo(p1.x, p1.y);
+                    if (!this.reducedMotion && distSq > 0 && distSq < arcThresholdSq) {
+                        const dist = Math.sqrt(distSq);
+                        const arcAmp =
+                            Math.sin(t * 12 + (p1.id || 1) * 3.1 + (p2.id || 2) * 1.7) *
+                            3.2 *
+                            (1 - dist / 72);
+                        const nx = -dy / dist;
+                        const ny = dx / dist;
+                        this.ctx.lineTo(
+                            (p1.x + p2.x) * 0.5 + nx * arcAmp,
+                            (p1.y + p2.y) * 0.5 + ny * arcAmp
+                        );
+                    }
                     this.ctx.lineTo(p2.x, p2.y);
                     this.ctx.stroke();
                 }
@@ -682,9 +1121,9 @@ export class WelcomeAnimation {
 
     drawTrails(alpha) {
         const ctx = this.ctx;
-        const trailAlpha = alpha * 0.4;
+        const trailAlpha = alpha * 0.3;
         ctx.globalAlpha = trailAlpha;
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.4;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
@@ -711,6 +1150,10 @@ export class WelcomeAnimation {
     }
 
     startAnimationLoop() {
+        if (this.isPaused || this.reducedMotion || this.isDestroyed) {
+            this.animationFrameId = null;
+            return;
+        }
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
         const dtMs = Math.min(100, Math.max(1, now - (this.lastFrameTime || now)));
         this.lastFrameTime = now;
@@ -734,9 +1177,34 @@ export class WelcomeAnimation {
             this.fireworksManager.update(dtMs);
         }
 
-        this.updateParticlePositions();
-        this.renderParticles();
+        // Fixed 60 Hz physics: see PHYSICS_STEP_MS. Frames that land between
+        // steps (high-refresh displays) skip both update and draw, so motion
+        // speed and trail length are identical on every display.
+        this.stepAccumulator += dtMs;
+        const steps = Math.min(
+            MAX_STEPS_PER_FRAME,
+            Math.floor((this.stepAccumulator + STEP_JITTER_MS) / PHYSICS_STEP_MS)
+        );
+        if (steps > 0) {
+            this.stepAccumulator = Math.max(0, this.stepAccumulator - steps * PHYSICS_STEP_MS);
+            for (let i = 0; i < steps; i++) this.updateParticlePositions();
+            this.renderParticles();
+        }
         this.animationFrameId = requestAnimationFrame(() => this.startAnimationLoop());
+    }
+
+    pause() {
+        this.isPaused = true;
+        this.stopAnimation();
+    }
+
+    resume() {
+        if (this.isDestroyed || this.reducedMotion) return;
+        if (!this.isPaused && this.animationFrameId !== null) return;
+        this.isPaused = false;
+        this.lastFrameTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this.stepAccumulator = 0;
+        this.startAnimationLoop();
     }
 
     stopAnimation() {
@@ -744,6 +1212,22 @@ export class WelcomeAnimation {
             cancelAnimationFrame(this.animationFrameId);
             this.animationFrameId = null;
         }
+    }
+
+    destroy() {
+        if (this.isDestroyed) return;
+        this.isDestroyed = true;
+        this.pause();
+        for (const { target, type, handler, options } of this._boundListeners) {
+            try {
+                target.removeEventListener(type, handler, options);
+            } catch {
+                // ignore
+            }
+        }
+        this._boundListeners = [];
+        this.activePointers.clear();
+        this.grabbedSprites.clear();
     }
 
     stop() {

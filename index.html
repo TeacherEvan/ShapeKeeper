@@ -15,7 +15,7 @@
             content="game, ShapeKeeper, dots and boxes, multiplayer, browser game"
         />
         <meta name="author" content="Teacher Evan" />
-        <meta name="theme-color" content="#030611" />
+        <meta name="theme-color" content="#0b0e14" />
 
         <!-- Open Graph / Social -->
         <meta property="og:title" content="ShapeKeeper" />
@@ -47,37 +47,20 @@
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <link
-            href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Space+Mono:wght@400;700&display=swap"
+            href="https://fonts.googleapis.com/css2?family=Oxanium:wght@600;700;800&family=Space+Grotesk:wght@500;600;700&family=Space+Mono:wght@400;700&display=swap"
             rel="stylesheet"
         />
 
         <!-- DNS Prefetch for external resources -->
         <link rel="dns-prefetch" href="https://unpkg.com" />
         <link rel="dns-prefetch" href="https://precise-ladybug-504.convex.cloud" />
-        <link rel="dns-prefetch" href="https://www.paypal.com" />
 
         <!-- Preconnect for Convex backend -->
         <link rel="preconnect" href="https://precise-ladybug-504.convex.cloud" crossorigin />
-        <link rel="preconnect" href="https://www.paypal.com" crossorigin />
 
         <!-- Runtime configuration (loaded as an external script so the page
              can be served under a strict CSP without 'unsafe-inline'). -->
         <script src="config.js"></script>
-
-        <!-- PayPal SDK — loaded early so the PayPal button can render if needed.
-             The client-id is set via window.PAYPAL_CLIENT_ID in config.js. -->
-        <script>
-            (function () {
-                var clientId = typeof window.PAYPAL_CLIENT_ID === 'string' ? window.PAYPAL_CLIENT_ID.trim() : '';
-                if (clientId) {
-                    var script = document.createElement('script');
-                    script.src = 'https://www.paypal.com/sdk/js?client-id=' + encodeURIComponent(clientId) + '&currency=USD&components=buttons';
-                    script.setAttribute('data-sdk-integration-source', 'button-factory');
-                    script.setAttribute('data-csp-nonce', '');
-                    document.head.appendChild(script);
-                }
-            })();
-        </script>
     </head>
 
     <body>
@@ -113,15 +96,12 @@
                         <p class="credit">Created by Teacher Evan</p>
 
                         <div class="menu-options">
-                            <button id="localPlayBtn" class="menu-btn" data-testid="local-play-button">
-                                START GAME
-                            </button>
                             <button
                                 id="levelsMenuBtn"
-                                class="menu-btn secondary"
+                                class="menu-btn"
                                 data-testid="levels-menu-button"
                             >
-                                LEVELS
+                                LET'S GO!
                             </button>
                             <button
                                 id="createGameBtn"
@@ -138,8 +118,13 @@
                                 JOIN LOBBY
                             </button>
                         </div>
-                        <button id="supportBtn" class="menu-btn secondary support-btn" data-testid="support-button" aria-label="Support ShapeKeeper">
-                            ❤️ Support ShapeKeeper
+                        <button
+                            type="button"
+                            id="localPlayBtn"
+                            class="menu-tertiary-btn"
+                            data-testid="local-play-button"
+                        >
+                            LOCAL PLAY &middot; 2P &amp; TUTORIAL
                         </button>
                         <button id="themeToggle" class="theme-toggle" aria-label="Switch to dark mode">
                             🌙
@@ -156,6 +141,10 @@
                     ✦ Return to Menu ✦
                 </button>
 
+                <p id="homePlaygroundHint" class="home-playground-hint" aria-live="polite">
+                    ◀ Swipe for Sprite Playground ▶
+                </p>
+
                 <nav id="homePagerDots" class="home-pager-dots" aria-label="Home Screens">
                     <button class="pager-dot" data-page="-1" aria-label="Playground Left"></button>
                     <button class="pager-dot active" data-page="0" aria-label="Main Menu"></button>
@@ -171,7 +160,6 @@
                 aria-hidden="true"
                 aria-labelledby="localSetupTitle"
             >
-                <canvas id="localSetupCanvas"></canvas>
                 <div class="welcome-container">
                     <h1 id="localSetupTitle">Local Play</h1>
                     <p class="credit">2 Player Mode</p>
@@ -184,6 +172,9 @@
                             <button class="grid-btn local-grid-btn" data-size="20">20x20</button>
                             <button class="grid-btn local-grid-btn" data-size="30">30x30</button>
                         </div>
+                        <span id="localGridDensityHint" class="setting-hint" hidden>
+                            Large grids have tight dot spacing on phones — 5x5 or 10x10 plays best on small screens.
+                        </span>
                     </div>
 
                     <div class="setup-section">
@@ -192,7 +183,7 @@
                         <input
                             type="color"
                             id="player1Color"
-                            value="#FF0000"
+                            value="#ef4444"
                             aria-label="Player 1 color picker"
                         />
                     </div>
@@ -203,13 +194,20 @@
                         <input
                             type="color"
                             id="player2Color"
-                            value="#0000FF"
+                            value="#3b82f6"
                             aria-label="Player 2 color picker"
                         />
                     </div>
 
                     <div class="setup-section">
-                        <button type="button" id="colorblindPalette" class="start-btn secondary">Colour-blind-safe colours</button>
+                        <button
+                            type="button"
+                            id="colorblindPalette"
+                            class="start-btn secondary"
+                            aria-pressed="false"
+                        >
+                            Colour-blind-safe colours
+                        </button>
                     </div>
 
                     <div class="setup-section">
@@ -238,7 +236,7 @@
                         </div>
                     </div>
 
-                    <div class="setup-section" id="localTurnTimerSection" hidden>
+                    <div class="setup-section" id="localTurnTimerSection">
                         <h2>Turn Timer</h2>
                         <label class="field-label" for="localTurnTimer">Time per turn</label>
                         <select id="localTurnTimer" class="name-input" data-testid="local-turn-timer">
@@ -248,28 +246,25 @@
                             <option value="30000">30 seconds</option>
                             <option value="60000">60 seconds</option>
                         </select>
-                    </div>
-
-                    <div class="setup-section">
-                        <h2>Allowed Time</h2>
-                        <label class="field-label" for="localTurnDuration"
-                            >Seconds per turn (0 = no limit)</label
-                        >
-                        <input
-                            type="number"
-                            id="localTurnDuration"
-                            class="name-input turn-duration-input"
-                            data-testid="local-turn-duration"
-                            min="0"
-                            max="600"
-                            step="1"
-                            value="0"
-                            placeholder="0 (0 = no limit)"
-                            aria-describedby="localTurnDurationHint"
-                        />
+                        <div class="local-timer-custom">
+                            <label class="field-label" for="localTurnDuration"
+                                >Custom seconds (0 = no limit)</label
+                            >
+                            <input
+                                type="number"
+                                id="localTurnDuration"
+                                class="name-input turn-duration-input"
+                                data-testid="local-turn-duration"
+                                min="0"
+                                max="600"
+                                step="1"
+                                value="0"
+                                placeholder="0 (0 = no limit)"
+                                aria-describedby="localTurnDurationHint"
+                            />
+                        </div>
                         <span id="localTurnDurationHint" class="setting-hint">
-                            Lava-timer countdown per turn. Runs out &rarr; the turn is
-                            skipped. 0 = no limit.
+                            Lava-timer countdown per turn. Runs out &rarr; a random line is drawn.
                         </span>
                     </div>
 
@@ -309,9 +304,8 @@
                 aria-hidden="true"
                 aria-labelledby="levelsTitle"
             >
-                <canvas id="levelsCanvas"></canvas>
                 <div class="welcome-container levels-container">
-                    <h1 id="levelsTitle">Levels</h1>
+                    <h1 id="levelsTitle">LET'S GO!</h1>
                     <p class="credit" id="levelsSubtitle">Complete levels to collect colorful sprites</p>
                     <div class="levels-status-banner">
                         <span class="levels-sprite-counter">Sprites Collected: <strong id="levelsSpriteCountBadge">0</strong> ✨</span>
@@ -336,10 +330,16 @@
                 aria-hidden="true"
                 aria-labelledby="lobbyTitle"
             >
-                <canvas id="lobbyCanvas"></canvas>
                 <div class="lobby-container">
                     <div class="lobby-header">
                         <h1 id="lobbyTitle">Game Lobby</h1>
+                        <div id="lobbyInviteBar" class="lobby-invite-bar" hidden>
+                            <span id="lobbyRoomCodeValue" class="lobby-code-chip"></span>
+                            <span id="lobbyPasscodeValue" class="lobby-passcode-chip" hidden></span>
+                            <button id="copyInviteLinkBtn" type="button" class="copy-invite-btn">
+                                Copy Invite
+                            </button>
+                        </div>
                     </div>
 
                     <div class="lobby-settings">
@@ -362,21 +362,21 @@
                             </div>
                         </div>
                         <div class="setting-row">
-                            <label for="lobbyTurnDuration">Allowed Time (seconds):</label>
-                            <input
-                                type="number"
-                                id="lobbyTurnDuration"
+                            <label for="lobbyTurnTimer">Turn Timer:</label>
+                            <select
+                                id="lobbyTurnTimer"
                                 class="turn-duration-input"
-                                data-testid="lobby-turn-duration"
-                                min="0"
-                                max="600"
-                                step="1"
-                                value="10"
-                                placeholder="e.g. 10 (0 = no limit)"
+                                data-testid="lobby-turn-timer"
                                 aria-describedby="turnDurationHint"
-                            />
+                            >
+                                <option value="0">Off (no limit)</option>
+                                <option value="10000">10 seconds</option>
+                                <option value="15000" selected>15 seconds</option>
+                                <option value="30000">30 seconds</option>
+                                <option value="60000">60 seconds</option>
+                            </select>
                             <span id="turnDurationHint" class="setting-hint">
-                                Lava-timer countdown per turn. Runs out &rarr; turn is skipped. 0 = no limit.
+                                Lava-timer countdown per turn. Runs out &rarr; a random line is drawn.
                             </span>
                         </div>
                     </div>
@@ -405,7 +405,7 @@
                             <input
                                 type="color"
                                 id="playerColor"
-                                value="#FF0000"
+                                value="#ef4444"
                                 aria-label="Your player color"
                             />
                         </div>
@@ -424,6 +424,7 @@
                             Start Game
                         </button>
                     </div>
+                    <p id="lobbyStartHint" class="setting-hint lobby-start-hint" aria-live="polite" hidden></p>
 
                     <button id="leaveLobby" class="leave-btn">Leave Room</button>
                 </div>
@@ -504,6 +505,14 @@
                         <span class="player-score" id="player1Score">0</span>
                     </div>
                     <button id="exitGame" class="exit-btn" aria-label="Exit game">Exit</button>
+                    <span
+                        id="connectionStatusChip"
+                        class="connection-status-chip"
+                        data-testid="connection-status-chip"
+                        role="status"
+                        aria-live="polite"
+                        hidden
+                    ></span>
                     <div class="player-info" id="player2Info">
                         <span class="player-name">Player 2</span>
                         <span class="player-score" id="player2Score">0</span>
@@ -659,6 +668,18 @@
 
                 <footer class="game-footer">
                     <div
+                        id="mineCounter"
+                        class="mine-counter"
+                        data-testid="mine-counter"
+                        role="status"
+                        aria-live="polite"
+                        aria-atomic="true"
+                        hidden
+                    >
+                        <span class="mine-counter-icon" aria-hidden="true">💣</span>
+                        <span id="mineCounterCount" class="mine-counter-count">0 hidden</span>
+                    </div>
+                    <div
                         class="turn-indicator"
                         id="turnIndicator"
                         role="status"
@@ -811,6 +832,39 @@
                     <p class="donation-prompt-note">No unlocks, no perks — just a tip jar.</p>
                 </div>
             </div>
+
+            <!-- Inline Private Lobby Passcode Modal -->
+            <div
+                id="passcodeModalOverlay"
+                class="passcode-modal-overlay"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="passcodeModalTitle"
+                hidden
+            >
+                <form id="passcodeModalForm" class="passcode-modal-card">
+                    <h2 id="passcodeModalTitle">Private Lobby</h2>
+                    <p id="passcodeModalHint" class="setting-hint">
+                        Enter the room passcode (two words, e.g. SillyRabbit).
+                    </p>
+                    <input
+                        type="text"
+                        id="passcodeModalInput"
+                        class="name-input"
+                        placeholder="Passcode"
+                        autocomplete="off"
+                        required
+                    />
+                    <div class="passcode-modal-actions">
+                        <button id="passcodeModalCancel" type="button" class="back-btn">
+                            Cancel
+                        </button>
+                        <button id="passcodeModalSubmit" type="submit" class="start-btn">
+                            Join Lobby
+                        </button>
+                    </div>
+                </form>
+            </div>
         </main>
 
         <div
@@ -837,6 +891,5 @@
         <script src="convex-client.js"></script>
         <script type="module" src="game.js"></script>
         <script type="module" src="welcome.js"></script>
-        <script type="module" src="src/ui/PayPalDonation.js"></script>
     </body>
 </html>

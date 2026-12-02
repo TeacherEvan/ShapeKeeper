@@ -1,6 +1,7 @@
 import { AnimationSystem } from './animation-system.js';
 import { FEATURE_FLAGS, GAME_CONSTANTS } from './constants.js';
 import { EffectSystem } from './effect-system.js';
+import { countHiddenMines, isMineMultiplier } from './effect-system/mines.js';
 import { GameLogic } from './game-logic.js';
 import { GameState } from './game-state.js';
 import { InputHandler } from './input-handler.js';
@@ -17,9 +18,21 @@ import {
 import { showToast } from './src/ui/Toast.js';
 import { announceAlert, announceStatus } from './src/ui/AccessibilityAnnouncer.js';
 import { notifyAchievementUnlock, renderAchievementPanel } from './src/ui/AchievementPanel.js';
-import { getDotRenderRadius, prefersReducedMotion } from './utils.js';
+import { getDotRenderRadius, expDecay, prefersReducedMotion } from './utils.js';
 import { TutorialSystem } from './tutorial-system.js';
-import { findOptimalMinimaxMove } from './src/ai/MinimaxEngine.js';
+import {
+    chooseAIMove as selectAIMove,
+    countSquareEdges as computeSquareEdges,
+    evaluateImmediateSquareGain as evalImmediateSquareGain,
+    evaluateSafeLineStrength as evalSafeLineStrength,
+    isPotentialSquareComplete as checkPotentialSquareComplete,
+    opponentBestGainAfter as evalOpponentBestGainAfter,
+    pickBestSafeLine as selectBestSafeLine,
+    pickBestScoringLine as selectBestScoringLine,
+    pickHardSafeLine as selectHardSafeLine,
+    pickRandomAmongBest as selectRandomAmongBest,
+    pickRandomLine as selectRandomLine,
+} from './src/ai/LocalAIController.js';
 import { DisposableRegistry } from './src/lifecycle/DisposableRegistry.js';
 import { AccessibleGridTree } from './src/a11y/AccessibleGridTree.js';
 import { createLocalTurnTimer } from './src/timing/local-turn-timer.js';
@@ -75,6 +88,9 @@ export class DotsAndBoxesGame {
 
         this.timedOut = false;
         this.gameOverHandled = false;
+        // One payment per level result. A fresh game starts unrecorded; the
+        // guard only matters if a future refactor ever reuses an instance.
+        this._levelResultRecorded = false;
         this.turnRemainingMs = null;
         this._localTurnClock = null;
 
@@ -84,7 +100,7 @@ export class DotsAndBoxesGame {
 
         // Initialize all systems
         this.soundManager = new SoundManager();
-        this.particleSystem = new ParticleSystem();
+        this.particleSystem = new ParticleSystem(this);
         this.animationSystem = new AnimationSystem();
         this.gameState = new GameState(this);
         this.gameLogic = new GameLogic(this);
@@ -124,6 +140,8 @@ export class DotsAndBoxesGame {
         this.accessibleGrid = new AccessibleGridTree(this);
         this.disposables.addDisposable(this.accessibleGrid);
         this.effectSystem.initializeMultipliers();
+        this.announceMineBoard();
+        this.updateMineCounter();
         this.particleSystem.initializeAmbientParticles();
 
         // Setup event listeners
@@ -158,6 +176,12 @@ export class DotsAndBoxesGame {
                     this._localTurnClock.pausedRemainingMs = null;
                 }
             }
+        });
+
+        this.disposables.addEventListener(window, 'shapekeeper:themeChanged', () => {
+            if (this.isDestroyed) return;
+            this.gameState.renderStaticDots();
+            this.renderer.draw();
         });
 
         // Start the game
@@ -231,6 +255,60 @@ export class DotsAndBoxesGame {
         return this.effectSystem.revealMultiplier(squareKey);
     }
 
+    async tapSquare(squareKey) {
+        return this.effectSystem.tapSquare(squareKey);
+    }
+
+    /**
+     * Keep the footer mine chip honest: "2 hidden" → "1 hidden" → "board clear".
+     * The level-start toast is gone in five seconds; the chip is what keeps the
+     * mine concept visible for the rest of the level.
+     */
+    updateMineCounter() {
+        const chip = document.getElementById('mineCounter');
+        const countEl = document.getElementById('mineCounterCount');
+        if (!chip || !countEl) return;
+
+        const total = Object.values(this.squareMultipliers || {}).filter(isMineMultiplier).length;
+        if (total === 0) {
+            chip.hidden = true;
+            this._lastMineCounter = null;
+            return;
+        }
+
+        const hidden = countHiddenMines(this.squareMultipliers, this.revealedMultipliers);
+        if (this._lastMineCounter === hidden && !chip.hidden) return;
+
+        this._lastMineCounter = hidden;
+        chip.hidden = false;
+        chip.classList.toggle('is-clear', hidden === 0);
+        countEl.textContent = hidden === 0 ? 'board clear' : `${hidden} hidden`;
+        chip.setAttribute(
+            'aria-label',
+            hidden === 0
+                ? 'All mines on this board have been triggered'
+                : `${hidden} hidden ${hidden === 1 ? 'mine' : 'mines'} left on this board`
+        );
+    }
+
+    /**
+     * Tell the player, once at level start, that this board is mined. Without
+     * this the penalty reads as "I did something wrong" instead of "that box
+     * was mined before I claimed it".
+     */
+    announceMineBoard() {
+        const mines = Number(this.mineCount) || 0;
+        if (mines <= 0) return;
+
+        const label = mines === 1 ? 'mine' : 'mines';
+        showToast(
+            `💣 ${mines} hidden ${label} on this board — a mined box cuts your score to 20% and stays marked.`,
+            'warning',
+            5000
+        );
+        announceStatus(`${mines} hidden ${label} on this board.`);
+    }
+
     /**
      * Make a penalty box impossible to miss: red vignette pulse, a big −80%
      * stamp over the board, a screen shake, and a 3-second speech bubble.
@@ -240,7 +318,7 @@ export class DotsAndBoxesGame {
     showPenaltyFeedback({ isAiPlayer = false } = {}) {
         const host = document.getElementById('gameScreen') || document.body;
         this.triggerPenaltyOverlay(host, 'penalty-flash', 800);
-        this.triggerPenaltyOverlay(host, 'penalty-stamp', 1600, '−80%');
+        this.triggerPenaltyOverlay(host, 'penalty-stamp', 1600, '💣 −80%');
 
         if (!prefersReducedMotion()) {
             this.shakeIntensity = Math.max(this.shakeIntensity || 0, 14);
@@ -249,8 +327,8 @@ export class DotsAndBoxesGame {
         this.turnNoticeBubble?.show(isAiPlayer ? 'ai-penalty' : 'player-penalty');
         announceAlert(
             isAiPlayer
-                ? 'Penalty box. The AI score was reduced to twenty percent.'
-                : 'Penalty box. Your score was reduced to twenty percent.'
+                ? 'Mine! The AI score was cut to twenty percent.'
+                : 'Mine! Your score was cut to twenty percent.'
         );
     }
 
@@ -380,12 +458,20 @@ export class DotsAndBoxesGame {
 
         if (this.isMultiplayer) {
             this.isMyTurn = this.currentPlayer === this.myPlayerNumber;
-            if (!this.isMyTurn) return;
+            if (!this.isMyTurn || this._drawInFlight) return;
 
             if (window.ShapeKeeperConvex) {
-                const result = await window.ShapeKeeperConvex.drawLine(lineKey, {
-                    clientSentAt: Date.now(),
-                });
+                this._drawInFlight = true;
+                let result;
+                try {
+                    const clientSentAt = Date.now();
+                    window.ShapeKeeperTurnClock?.markLocalMoveSent?.(clientSentAt);
+                    result = await window.ShapeKeeperConvex.drawLine(lineKey, {
+                        clientSentAt,
+                    });
+                } finally {
+                    this._drawInFlight = false;
+                }
                 if (result.error) {
                     if (result.turnExpired) {
                         // Allowed Time ran out mid-flight: the server auto-drew
@@ -504,11 +590,7 @@ export class DotsAndBoxesGame {
                     );
 
                     const multiplierData = this.squareMultipliers?.[squareKey];
-                    if (
-                        multiplierData &&
-                        multiplierData.type === 'multiplier' &&
-                        multiplierData.value === 0.2
-                    ) {
+                    if (isMineMultiplier(multiplierData)) {
                         this.revealedMultipliers.add(squareKey);
                         this.scores[this.currentPlayer] =
                             Math.round(this.scores[this.currentPlayer] * 0.2 * 100) / 100;
@@ -535,6 +617,7 @@ export class DotsAndBoxesGame {
                                 this.localMode === 'ai' &&
                                 this.currentPlayer === (this.aiPlayerNumber || 2),
                         });
+                        this.updateMineCounter();
                     }
                 });
                 this.soundManager.playSquareSound(this.comboCount);
@@ -550,6 +633,8 @@ export class DotsAndBoxesGame {
                 this.achievementSystem.onMoveResolved({
                     isMultiplayer: this.isMultiplayer,
                     isTutorial: this.tutorialSystem?.isActive() === true,
+                    isAI: this.localMode === 'ai',
+                    currentPlayer: actingPlayer,
                     scores: this.scores,
                     completedSquaresCount: completedSquares.length,
                     comboCount: this.comboCount,
@@ -561,6 +646,7 @@ export class DotsAndBoxesGame {
                     this.achievementSystem.onGameOver({
                         isMultiplayer: this.isMultiplayer,
                         isTutorial: this.tutorialSystem?.isActive() === true,
+                        isAI: this.localMode === 'ai',
                         scores: this.scores,
                     })
                 );
@@ -572,12 +658,19 @@ export class DotsAndBoxesGame {
             this.selectionRibbon = null;
 
             if (!this.isMultiplayer) {
+                const MAX_MOVE_HISTORY = 200;
                 this.moveHistory.push({
                     before: preMoveSnapshot,
                     lineKey,
                     player: actingPlayer,
                     after: this.captureMoveSnapshot(),
                 });
+                if (this.moveHistory.length > MAX_MOVE_HISTORY) {
+                    const evicted = this.moveHistory.shift();
+                    if (evicted?.after) {
+                        this.initialLocalSnapshot = evicted.after;
+                    }
+                }
                 this.redoHistory = [];
                 this.replayIndex = this.moveHistory.length;
                 this.uiManager.updateUndoRedoControls();
@@ -672,204 +765,47 @@ export class DotsAndBoxesGame {
     }
 
     chooseAIMove() {
-        const availableLines = this.gameLogic
-            .getAllPossibleLines()
-            .filter((lineKey) => !this.lines.has(lineKey));
-        if (availableLines.length === 0) {
-            return null;
-        }
-
-        const scoringLines = availableLines.filter((lineKey) =>
-            this.gameLogic.wouldCompleteSquare(lineKey)
-        );
-        const safeLines = availableLines.filter(
-            (lineKey) => !this.gameLogic.wouldCompleteSquare(lineKey)
-        );
-
-        // Easy mode kept for backward compatibility if explicitly requested.
-        if (this.aiDifficulty === 'easy') {
-            if (scoringLines.length > 0 && Math.random() > 0.35) {
-                return this.pickRandomLine(scoringLines);
-            }
-            if (safeLines.length > 0) {
-                return this.pickRandomLine(safeLines);
-            }
-            return this.pickRandomLine(availableLines);
-        }
-
-        // Strong default AI: always take immediate scoring lines.
-        if (scoringLines.length > 0) {
-            return this.pickBestScoringLine(scoringLines);
-        }
-
-        // No immediate capture available: choose a safe line.
-        const candidateSafe = safeLines.length > 0 ? safeLines : availableLines;
-
-        // Enhanced adaptive depth: depth 4 on small boards/late game, depth 3 mid-game, depth 2 early on large boards.
-        const searchDepth = availableLines.length <= 14 ? 4 : availableLines.length <= 22 ? 3 : 2;
-        const bestMinimaxMove = findOptimalMinimaxMove(
-            this.gameLogic,
-            this.lines,
-            this.gridRows,
-            this.gridCols,
-            searchDepth
-        );
-        if (bestMinimaxMove) {
-            return bestMinimaxMove;
-        }
-
-        return this.pickHardSafeLine(candidateSafe);
+        return selectAIMove(this);
     }
 
     pickHardSafeLine(lines) {
-        return this.pickRandomAmongBest(lines, (lineKey) => {
-            const ownStrength = this.evaluateSafeLineStrength(lineKey);
-            const opponentGain = this.opponentBestGainAfter(lineKey);
-            return ownStrength - opponentGain * 4;
-        });
+        return selectHardSafeLine(this, lines);
     }
 
-    // Simulates drawing lineKey, then measures how many squares the opponent
-    // could immediately complete on their following move. Restores line state.
     opponentBestGainAfter(lineKey) {
-        const alreadyPresent = this.lines.has(lineKey);
-        this.lines.add(lineKey);
-
-        let maxGain = 0;
-        const opponentLines = this.gameLogic
-            .getAllPossibleLines()
-            .filter((l) => !this.lines.has(l));
-        for (const l of opponentLines) {
-            if (this.gameLogic.wouldCompleteSquare(l)) {
-                const gain = this.evaluateImmediateSquareGain(l);
-                if (gain > maxGain) {
-                    maxGain = gain;
-                }
-            }
-        }
-
-        if (!alreadyPresent) {
-            this.lines.delete(lineKey);
-        }
-        return maxGain;
+        return evalOpponentBestGainAfter(this, lineKey);
     }
 
     pickRandomLine(lines) {
-        return lines[Math.floor(Math.random() * lines.length)] || null;
+        return selectRandomLine(lines);
     }
 
-    // Randomly choose among the highest-scoring lines. Keeps the heuristic
-    // strength (only the best moves are ever picked) while restoring move
-    // variety so AI-vs-AI and AI-vs-human games are not byte-identical.
     pickRandomAmongBest(lines, scoreFn) {
-        let bestScore = -Infinity;
-        for (const lineKey of lines) {
-            const score = scoreFn(lineKey);
-            if (score > bestScore) {
-                bestScore = score;
-            }
-        }
-        const bestLines = lines.filter((l) => scoreFn(l) === bestScore);
-        return bestLines[Math.floor(Math.random() * bestLines.length)] || null;
+        return selectRandomAmongBest(lines, scoreFn);
     }
 
     pickBestScoringLine(lines) {
-        return this.pickRandomAmongBest(lines, (l) => this.evaluateImmediateSquareGain(l));
+        return selectBestScoringLine(this, lines);
     }
 
     pickBestSafeLine(lines) {
-        return this.pickRandomAmongBest(lines, (l) => this.evaluateSafeLineStrength(l));
+        return selectBestSafeLine(this, lines);
     }
 
     evaluateImmediateSquareGain(lineKey) {
-        const [start, end] = this.parseLineKey(lineKey);
-        const isHorizontal = start.row === end.row;
-        let completedSquares = 0;
-
-        if (isHorizontal) {
-            if (
-                start.row > 0 &&
-                this.isPotentialSquareComplete(start.row - 1, Math.min(start.col, end.col), lineKey)
-            ) {
-                completedSquares += 1;
-            }
-            if (
-                start.row < this.gridRows - 1 &&
-                this.isPotentialSquareComplete(start.row, Math.min(start.col, end.col), lineKey)
-            ) {
-                completedSquares += 1;
-            }
-            return completedSquares;
-        }
-
-        if (
-            start.col > 0 &&
-            this.isPotentialSquareComplete(Math.min(start.row, end.row), start.col - 1, lineKey)
-        ) {
-            completedSquares += 1;
-        }
-        if (
-            start.col < this.gridCols - 1 &&
-            this.isPotentialSquareComplete(Math.min(start.row, end.row), start.col, lineKey)
-        ) {
-            completedSquares += 1;
-        }
-        return completedSquares;
+        return evalImmediateSquareGain(this, lineKey);
     }
 
     evaluateSafeLineStrength(lineKey) {
-        const [start, end] = this.parseLineKey(lineKey);
-        const isHorizontal = start.row === end.row;
-        const neighbors = [];
-
-        if (isHorizontal) {
-            if (start.row > 0) {
-                neighbors.push({ row: start.row - 1, col: Math.min(start.col, end.col) });
-            }
-            if (start.row < this.gridRows - 1) {
-                neighbors.push({ row: start.row, col: Math.min(start.col, end.col) });
-            }
-        } else {
-            if (start.col > 0) {
-                neighbors.push({ row: Math.min(start.row, end.row), col: start.col - 1 });
-            }
-            if (start.col < this.gridCols - 1) {
-                neighbors.push({ row: Math.min(start.row, end.row), col: start.col });
-            }
-        }
-
-        let score = 0;
-        for (const { row, col } of neighbors) {
-            const edgeCount = this.countSquareEdges(row, col, lineKey);
-            score += edgeCount <= 2 ? 2 : -3;
-        }
-        return score;
+        return evalSafeLineStrength(this, lineKey);
     }
 
     countSquareEdges(row, col, prospectiveLineKey) {
-        const top = this.getLineKey({ row, col }, { row, col: col + 1 });
-        const bottom = this.getLineKey({ row: row + 1, col }, { row: row + 1, col: col + 1 });
-        const left = this.getLineKey({ row, col }, { row: row + 1, col });
-        const right = this.getLineKey({ row, col: col + 1 }, { row: row + 1, col: col + 1 });
-        const squareLines = [top, bottom, left, right];
-        return squareLines.reduce(
-            (count, key) => count + (key === prospectiveLineKey || this.lines.has(key) ? 1 : 0),
-            0
-        );
+        return computeSquareEdges(this, row, col, prospectiveLineKey);
     }
 
     isPotentialSquareComplete(row, col, prospectiveLineKey) {
-        if (this.claimedCells.has(`${row},${col}`) || this.squares[`${row},${col}`]) {
-            return false;
-        }
-
-        const top = this.getLineKey({ row, col }, { row, col: col + 1 });
-        const bottom = this.getLineKey({ row: row + 1, col }, { row: row + 1, col: col + 1 });
-        const left = this.getLineKey({ row, col }, { row: row + 1, col });
-        const right = this.getLineKey({ row, col: col + 1 }, { row: row + 1, col: col + 1 });
-        return [top, bottom, left, right].every(
-            (key) => key === prospectiveLineKey || this.lines.has(key)
-        );
+        return checkPotentialSquareComplete(this, row, col, prospectiveLineKey);
     }
 
     captureMoveSnapshot() {
@@ -1087,8 +1023,13 @@ export class DotsAndBoxesGame {
         this.moveHistory = JSON.parse(JSON.stringify(payload.moveHistory));
         this.redoHistory = JSON.parse(JSON.stringify(payload.redoHistory));
         this.replayIndex = payload.replayIndex;
-        this.turnDurationMs = payload.config.turnDurationMs ?? 0;
+        this.turnDurationMs =
+            typeof payload.config.turnDurationMs === 'number' && payload.config.turnDurationMs > 0
+                ? payload.config.turnDurationMs
+                : this.turnDurationSeconds * 1000;
         this.restoreMoveSnapshot(payload.state);
+        this.gameState.setupCanvas();
+        this.accessibleGrid?.rebuild?.();
         this.initLocalTurnTimer();
         this.uiManager.updateReplayControls();
         this.renderAchievementPanel();
@@ -1101,21 +1042,29 @@ export class DotsAndBoxesGame {
     animate() {
         const now = Date.now();
 
+        // Frame-rate independent decay. These constants reproduce the old
+        // per-frame multipliers at 60 fps (shake 0.9, pulse 0.92) but behave
+        // identically on 120 Hz displays.
+        const lastAnimateAt = Number(this._lastAnimateAt) || now;
+        const dtSeconds = Math.min(Math.max((now - lastAnimateAt) / 1000, 0), 0.1);
+        this._lastAnimateAt = now;
+        this.lastFrameDtSeconds = dtSeconds;
+
         // Update particles
-        this.particleSystem.updateParticles(this.logicalWidth, this.logicalHeight);
+        this.particleSystem.updateParticles(this.logicalWidth, this.logicalHeight, dtSeconds);
 
         // Update animations
         this.animationSystem.updateAnimations(now);
 
         // Decay effects
         if (this.shakeIntensity > 0.1) {
-            this.shakeIntensity *= this.shakeDecay;
+            this.shakeIntensity = expDecay(this.shakeIntensity, 0, 6.32, dtSeconds);
         } else {
             this.shakeIntensity = 0;
         }
 
         if (this.screenPulse > 0.01) {
-            this.screenPulse *= 0.92;
+            this.screenPulse = expDecay(this.screenPulse, 0, 5.0, dtSeconds);
         } else {
             this.screenPulse = 0;
         }
@@ -1138,7 +1087,12 @@ export class DotsAndBoxesGame {
             this.selectionRibbon ||
             this.selectedDot;
 
-        const ambientRedraw = this.particleSystem.ambientParticles.length > 0 && now % 48 < 16;
+        const ambientRedraw =
+            this.particleSystem.ambientParticles.length > 0 &&
+            now - (this._lastAmbientDrawAt || 0) >= 48;
+        if (ambientRedraw) {
+            this._lastAmbientDrawAt = now;
+        }
 
         if (hasActiveAnimations || ambientRedraw || this.turnRemainingMs != null) {
             this.renderer.draw();
@@ -1269,9 +1223,14 @@ export class DotsAndBoxesGame {
         }
         if (this.isLevelsMode && this.currentPlayer !== 1) {
             this.turnRemainingMs = null;
+            document.getElementById('gameScreen')?.classList.remove('turn-urgent');
             return;
         }
         const clock = this._localTurnClock;
+        if (Number.isFinite(clock.pausedRemainingMs)) {
+            this.turnRemainingMs = clock.pausedRemainingMs;
+            return;
+        }
         if (clock.player !== this.currentPlayer || clock.deadline === 0) {
             clock.player = this.currentPlayer;
             clock.deadline = now + this.turnDurationSeconds * 1000;
@@ -1280,6 +1239,15 @@ export class DotsAndBoxesGame {
         }
         const remaining = clock.deadline - now;
         this.turnRemainingMs = remaining > 0 ? remaining : 0;
+
+        if (this.turnRemainingMs != null && this.turnDurationSeconds > 0) {
+            maybeAnnounceTimeLow(
+                this,
+                this.localTurnCounter,
+                this.turnRemainingMs,
+                this.turnDurationSeconds * 1000
+            );
+        }
 
         // Audio-visual urgency: sound ticking & screen vignette during last 3 seconds
         const isUrgent =
@@ -1413,6 +1381,10 @@ export class DotsAndBoxesGame {
 
         if (this.disposables) {
             this.disposables.dispose();
+        }
+
+        if (this.tutorialSystem && typeof this.tutorialSystem.destroy === 'function') {
+            this.tutorialSystem.destroy();
         }
 
         if (this.soundManager && typeof this.soundManager.destroy === 'function') {

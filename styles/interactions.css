@@ -1,33 +1,24 @@
-@keyframes focusPulse {
-    0%,
-    100% {
-        outline-offset: 4px;
-    }
-    50% {
-        outline-offset: 6px;
-    }
-}
-
 .menu-btn::before,
 .ready-btn::before {
     content: '';
     position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 0;
-    height: 0;
-    background: rgba(255, 255, 255, 0.15);
-    border-radius: 50%;
-    transform: translate(-50%, -50%);
+    inset: 0;
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: inherit;
+    transform: scale(0.85);
+    opacity: 0;
+    pointer-events: none;
     transition:
-        width 0.5s ease,
-        height 0.5s ease;
+        transform 0.25s var(--easing-smooth),
+        opacity 0.25s var(--easing-smooth);
 }
 
-.menu-btn:hover::before,
-.ready-btn:hover::before {
-    width: 300%;
-    height: 300%;
+@media (hover: hover) and (pointer: fine) {
+    .menu-btn:hover::before,
+    .ready-btn:hover::before {
+        transform: scale(1);
+        opacity: 1;
+    }
 }
 
 .menu-btn:focus-visible,
@@ -36,16 +27,21 @@
 .ready-btn:focus-visible,
 .back-btn:focus-visible,
 .copy-btn:focus-visible,
+.copy-invite-btn:focus-visible,
 .leave-btn:focus-visible,
 .sound-btn:focus-visible,
 .populate-btn:focus-visible,
 .theme-toggle:focus-visible,
-.loading-action-btn:focus-visible,
+.loading-action-btn:focus-visible {
+    outline: 3px solid var(--accent-primary);
+    outline-offset: 3px;
+}
+
 .name-input:focus-visible,
 .room-code-input:focus-visible {
-    outline: 3px solid var(--accent-primary);
-    outline-offset: 4px;
-    animation: focusPulse 1.5s ease-in-out infinite;
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+    box-shadow: none;
 }
 
 .btn-loading {
@@ -80,12 +76,15 @@
         overflow-y: auto;
     }
 
-    .setup-section {
+    /* Setup sections are tall stacked cards. Snapping one to the top when a
+     * screen opens hid that screen's own heading (Local Play started 159px
+     * scrolled down), so only short snap rails opt in via `.snap-start`. */
+    .snap-start {
         scroll-snap-align: start;
     }
 }
 
-@media (prefers-contrast: high) {
+@media (prefers-contrast: more) {
     :root {
         --border-color: #000000;
         --text-secondary: #333333;
@@ -101,6 +100,37 @@
     .start-btn {
         border-width: 3px;
     }
+}
+
+@media (any-pointer: coarse) {
+    .menu-btn,
+    .start-btn,
+    .back-btn,
+    .ready-btn,
+    .grid-btn,
+    .copy-invite-btn,
+    .exit-btn,
+    .populate-btn {
+        min-height: 44px;
+    }
+}
+
+@media (forced-colors: active) {
+    :focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
+    }
+}
+
+.pager-dot {
+    min-width: 44px;
+    min-height: 44px;
+}
+
+.achievement-panel-summary {
+    min-height: 28px;
+    display: flex;
+    align-items: center;
 }
 
 /* TODO: [UX] Consider adding haptic feedback hints via CSS. */

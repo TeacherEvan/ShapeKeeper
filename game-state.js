@@ -6,7 +6,7 @@
  * @author Teacher Evan
  */
 
-import { GAME_CONSTANTS } from './constants.js';
+import { FEATURE_FLAGS, GAME_CONSTANTS } from './constants.js';
 import {
     generateRandomColor,
     getDotRenderRadius,
@@ -32,6 +32,7 @@ export class GameState {
         this.game.claimedCells = new Set();
         this.game.selectedDot = null;
         this.game.keyboardFocusDot = null;
+        this.game.showKeyboardFocusRing = false;
         this.game.pulsatingLines = [];
         this.game.lineOwners = new Map();
 
@@ -140,8 +141,13 @@ export class GameState {
             console.warn('[Game] Cannot setup canvas: container not found');
             return;
         }
+        const tutOverlay = document.getElementById('tutorialOverlay');
+        const tutReserve =
+            tutOverlay && !tutOverlay.classList.contains('hidden')
+                ? (tutOverlay.offsetHeight || 132) + 12
+                : 0;
         const maxWidth = container.clientWidth - 40;
-        const maxHeight = container.clientHeight - 40;
+        const maxHeight = Math.max(80, container.clientHeight - 40 - tutReserve);
 
         if (typeof this.game.gridSize === 'number') {
             // Honor the selected grid dimensions exactly. The board's cell count
@@ -155,23 +161,44 @@ export class GameState {
             this.game.gridRows = this.game.gridSize.rows || this.game.gridSize;
         }
 
+        const topTimerPad =
+            (FEATURE_FLAGS.FEATURE_LAVA_TIMER || this.game.isLevelsMode) && maxHeight >= 220
+                ? 42
+                : 0;
+        const availableHeight = Math.max(64, maxHeight - topTimerPad);
         const cellSizeWidth = Math.floor(maxWidth / (this.game.gridCols - 1));
-        const cellSizeHeight = Math.floor(maxHeight / (this.game.gridRows - 1));
+        const cellSizeHeight = Math.floor(availableHeight / (this.game.gridRows - 1));
         const cellSize = Math.min(cellSizeWidth, cellSizeHeight);
-
+        const maxBoardDim = Math.max(this.game.gridCols, this.game.gridRows);
+        const minDim = Math.min(maxWidth, availableHeight);
+        let adaptiveMax = GAME_CONSTANTS.CELL_SIZE_MAX;
+        if (maxBoardDim <= 4 && minDim >= 300) {
+            adaptiveMax = Math.max(
+                GAME_CONSTANTS.CELL_SIZE_MAX,
+                Math.min(168, Math.floor(minDim * 0.42))
+            );
+        } else if (maxBoardDim === 5 && minDim >= 340) {
+            adaptiveMax = Math.max(
+                GAME_CONSTANTS.CELL_SIZE_MAX,
+                Math.min(128, Math.floor(minDim * 0.28))
+            );
+        }
         this.game.cellSize = Math.max(
             GAME_CONSTANTS.CELL_SIZE_MIN,
-            Math.min(cellSize, GAME_CONSTANTS.CELL_SIZE_MAX)
+            Math.min(cellSize, adaptiveMax)
         );
+
         const logicalWidth =
             (this.game.gridCols - 1) * this.game.cellSize + GAME_CONSTANTS.GRID_OFFSET * 2;
         const logicalHeight =
-            (this.game.gridRows - 1) * this.game.cellSize + GAME_CONSTANTS.GRID_OFFSET * 2;
+            (this.game.gridRows - 1) * this.game.cellSize +
+            GAME_CONSTANTS.GRID_OFFSET * 2 +
+            topTimerPad;
 
         this.game.logicalWidth = logicalWidth;
         this.game.logicalHeight = logicalHeight;
 
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
         const oldCanvas = this.game.canvas;
         const hadFocus = oldCanvas === document.activeElement;
@@ -195,7 +222,7 @@ export class GameState {
             newCanvas.setAttribute('aria-label', oldCanvas.getAttribute('aria-label'));
         }
         this.game.offsetX = GAME_CONSTANTS.GRID_OFFSET;
-        this.game.offsetY = GAME_CONSTANTS.GRID_OFFSET;
+        this.game.offsetY = GAME_CONSTANTS.GRID_OFFSET + topTimerPad;
         oldCanvas.parentNode.replaceChild(newCanvas, oldCanvas);
         this.game.canvas = newCanvas;
         this.game.ctx = newCanvas.getContext('2d');
@@ -214,31 +241,62 @@ export class GameState {
         this.game.dotsCtx.scale(dpr, dpr);
 
         this.renderStaticDots();
+        if (
+            this.game.accessibleGrid &&
+            this.game.accessibleGrid.dotButtons?.size !== this.game.gridRows * this.game.gridCols
+        ) {
+            this.game.accessibleGrid.rebuild();
+        }
     }
 
     /**
      * Render static dots
      */
     renderStaticDots() {
-        if (!this.game.dotsCtx) return;
+        const ctx = this.game.dotsCtx;
+        if (!ctx) return;
 
-        this.game.dotsCtx.clearRect(0, 0, this.game.dotsCanvas.width, this.game.dotsCanvas.height);
+        ctx.clearRect(0, 0, this.game.dotsCanvas.width, this.game.dotsCanvas.height);
 
-        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-        this.game.dotsCtx.fillStyle = isDark ? '#e2e8f0' : '#475569';
+        const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
         const dotRadius = getDotRenderRadius(this.game.cellSize, this.game.isTouchDevice);
+        const shadowColor = isDark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(20, 24, 33, 0.16)';
+        const collarColor = isDark ? 'rgba(245, 183, 39, 0.24)' : 'rgba(20, 24, 33, 0.14)';
+        const coreColor = isDark ? '#f8fafc' : '#182030';
+        const glintColor = isDark ? 'rgba(255, 255, 255, 0.75)' : 'rgba(255, 255, 255, 0.55)';
 
         for (let r = 0; r < this.game.gridRows; r++) {
             for (let c = 0; c < this.game.gridCols; c++) {
-                this.game.dotsCtx.beginPath();
-                this.game.dotsCtx.arc(
-                    this.game.offsetX + c * this.game.cellSize,
-                    this.game.offsetY + r * this.game.cellSize,
-                    dotRadius,
-                    0,
-                    Math.PI * 2
-                );
-                this.game.dotsCtx.fill();
+                const x = this.game.offsetX + c * this.game.cellSize;
+                const y = this.game.offsetY + r * this.game.cellSize;
+
+                ctx.fillStyle = shadowColor;
+                ctx.beginPath();
+                ctx.arc(x, y + 1, dotRadius + 2.1, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = collarColor;
+                ctx.beginPath();
+                ctx.arc(x, y, dotRadius + 2, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = coreColor;
+                ctx.beginPath();
+                ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
+                ctx.fill();
+
+                if (dotRadius >= 3) {
+                    ctx.fillStyle = glintColor;
+                    ctx.beginPath();
+                    ctx.arc(
+                        x - dotRadius * 0.28,
+                        y - dotRadius * 0.28,
+                        Math.max(0.9, dotRadius * 0.28),
+                        0,
+                        Math.PI * 2
+                    );
+                    ctx.fill();
+                }
             }
         }
     }
@@ -255,7 +313,9 @@ export class GameState {
                 this.game.uiManager.displayLoadingSkeleton(true);
                 this.setupCanvas();
                 this.game.draw();
-                this.game.uiManager.displayLoadingSkeleton(false);
+                if (!this.game.options?.deferInitialReady) {
+                    this.game.uiManager.displayLoadingSkeleton(false);
+                }
             }, 300);
             this.game.resizeTimeout = timeoutId;
             if (this.game.disposables) {
@@ -276,7 +336,9 @@ export class GameState {
                 const timeoutId = setTimeout(() => {
                     this.setupCanvas();
                     this.game.draw();
-                    this.game.uiManager.displayLoadingSkeleton(false);
+                    if (!this.game.options?.deferInitialReady) {
+                        this.game.uiManager.displayLoadingSkeleton(false);
+                    }
                 }, 100);
                 if (this.game.disposables) {
                     this.game.disposables.addTimeout(timeoutId);
@@ -300,7 +362,11 @@ export class GameState {
      */
     checkGameOver() {
         if (this.isGameOver()) {
-            setTimeout(() => this.game.uiManager.showWinner(), 500);
+            const tid = setTimeout(() => {
+                if (this.game.isDestroyed) return;
+                this.game.uiManager.showWinner();
+            }, 500);
+            this.game.disposables?.addTimeout?.(tid);
         }
     }
 
@@ -355,18 +421,33 @@ export class GameState {
             return;
         }
 
-        const lineCount = Math.max(1, Math.floor(safeLines.length * 0.1));
+        const targetCount = Math.max(1, Math.floor(safeLines.length * 0.1));
+        const shuffled = [...safeLines];
+        for (let i = shuffled.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+        }
 
-        const shuffled = safeLines.sort(() => Math.random() - 0.5);
-        const selectedLines = shuffled.slice(0, lineCount);
+        // Select lines incrementally so two lines in the same batch never complete a 4-sided square together
+        const selectedLines = [];
+        for (const lineKey of shuffled) {
+            if (selectedLines.length >= targetCount) break;
+            if (!this.game.gameLogic.wouldCompleteSquare(lineKey)) {
+                this.game.lines.add(lineKey);
+                selectedLines.push(lineKey);
+            }
+        }
 
         if (this.game.isMultiplayer) {
+            // Revert temporary local selections before requesting authoritative server mutation
+            selectedLines.forEach((lineKey) => this.game.lines.delete(lineKey));
+
             if (!this.game.isHost) {
                 console.warn('[Game] Only host can populate in multiplayer');
                 return;
             }
 
-            if (window.ShapeKeeperConvex) {
+            if (window.ShapeKeeperConvex && selectedLines.length > 0) {
                 const result = await window.ShapeKeeperConvex.populateLines(selectedLines);
                 if (result.error) {
                     console.error('[Game] Error populating lines:', result.error);
@@ -379,7 +460,6 @@ export class GameState {
         }
 
         selectedLines.forEach((lineKey) => {
-            this.game.lines.add(lineKey);
             this.game.lineOwners.set(lineKey, GAME_CONSTANTS.POPULATE_PLAYER_ID);
             this.game.animationSystem.addPulsatingLine(
                 lineKey,
@@ -388,6 +468,11 @@ export class GameState {
             );
         });
 
+        this.game.initialLocalSnapshot = this.game.captureMoveSnapshot();
+        this.game.moveHistory = [];
+        this.game.redoHistory = [];
+        this.game.replayIndex = 0;
+        this.game.uiManager.updateReplayControls();
         this.game.draw();
         this.game.uiManager.updatePopulateButtonVisibility();
     }

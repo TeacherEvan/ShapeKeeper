@@ -27,23 +27,41 @@
         window.FEATURE_SYNC_RESILIENCE = true;
     }
 
-    // Paid unlock. Levels 1..19 are free; one purchase opens 20..100.
-    // ON since 2026-10-29 (owner decision). UNLOCK_CHECKOUT_URL stays empty until
-    // the Lemon Squeezy store is approved; the gate shows the price and says so
-    // rather than presenting a buy button that goes nowhere.
-    if (typeof window.PAYWALL_ENABLED !== 'boolean') {
-        window.PAYWALL_ENABLED = true;
+    // Paid unlock — ARCHIVED 2026-11-23: the payment platform is not ready yet.
+    // Levels 1..100 stay open. The gate code remains in the source tree so it
+    // can be reapplied once the rail is live: set PAYWALL_ENABLED to true here
+    // (or in an overriding config.js) and configure a valid Paystack key.
+    // Volume lane: R18 (~USD 1), chosen for quantity over margin. Paystack pays
+    // directly into the owner's SA bank accounts, no PayPal/Payoneer bridge.
+    // Amount in kobo, read by checkout.js before it opens the Paystack modal.
+    if (typeof window.PAYSTACK_AMOUNT_KOBO !== 'number') {
+        window.PAYSTACK_AMOUNT_KOBO = 1800;
     }
+    if (typeof window.PAYWALL_ENABLED !== 'boolean') {
+        window.PAYWALL_ENABLED = false;
+    }
+    // Public Paystack key is safe to ship. Set to pk_live_... for real payments;
+    // while it is empty the gate keeps its buy button visibly disabled.
+    if (typeof window.PAYSTACK_PUBLIC_KEY !== 'string') {
+        // Empty until a VALID key is configured. The 24-hex values seen in the
+        // dashboard screenshot were rejected by Paystack ('Invalid key' / 'Please
+        // enter a valid Key'); real keys are 40 hex. Copy via the dashboard copy
+        // icon, verify with a test initialize call, then set pk_test_/pk_live_.
+        window.PAYSTACK_PUBLIC_KEY = '';
+    }
+    // Enable the buy link only once a real public key has been configured.
     if (typeof window.UNLOCK_CHECKOUT_URL !== 'string') {
-        window.UNLOCK_CHECKOUT_URL = '';
+        window.UNLOCK_CHECKOUT_URL = window.PAYSTACK_PUBLIC_KEY ? '/checkout.html' : '';
     }
     if (typeof window.UNLOCK_PRICE_LABEL !== 'string') {
-        // The Lemon Squeezy store's currency is ZAR (product 1361446 = ZAR 129.00).
-        // A USD figure here would be a false price, not a translation.
-        window.UNLOCK_PRICE_LABEL = 'ZAR 129.00 — one time, every level';
+        window.UNLOCK_PRICE_LABEL = 'R18 (about $1) — once, every level';
+    }
+    // Convex HTTP actions are served from *.convex.site, NOT *.convex.cloud.
+    if (typeof window.PAYSTACK_VERIFY_URL !== 'string') {
+        window.PAYSTACK_VERIFY_URL = 'https://precise-ladybug-504.convex.site/paystack/verify';
     }
     if (typeof window.LICENSE_VALIDATE_URL !== 'string') {
-        window.LICENSE_VALIDATE_URL = 'https://api.lemonsqueezy.com/v1/licenses/validate';
+        window.LICENSE_VALIDATE_URL = 'https://precise-ladybug-504.convex.site/license/validate';
     }
 
     // Optional tip jar. Every level is open; this never unlocks anything.
@@ -54,17 +72,18 @@
         window.DONATION_URL = 'donate.html';
     }
 
-    // Optional Wise tip link, shown beside the Ozow rail in the support modal.
-    // It is an account link, not a storefront: Wise sends no per-payment webhook,
-    // so a gift sent there cannot be detected or confirmed in-game. Empty string
-    // disables the option; non-http(s) values are rejected by getWiseDonationUrl().
-    if (typeof window.WISE_DONATION_URL !== 'string') {
-        window.WISE_DONATION_URL = 'https://wise.com/pay/me/ewaldtb';
+    // PayPal donation endpoint. MUST be a same-origin server route that creates
+    // Orders v2 sessions with the client secret kept server-side. Empty keeps
+    // the PayPal option disabled; it is never a browser-side PayPal credential.
+    if (typeof window.PAYPAL_DONATION_ENDPOINT !== 'string') {
+        window.PAYPAL_DONATION_ENDPOINT = '';
     }
 
-    // PayPal client ID for the JavaScript SDK. Empty string disables PayPal.
-    // Set to sandbox client ID for testing, live client ID for production.
-    if (typeof window.PAYPAL_CLIENT_ID !== 'string') {
-        window.PAYPAL_CLIENT_ID = '';
+    // Wise Wisetag tip link — MANUAL ONLY. A sender pays by bank transfer;
+    // ShapeKeeper receives no webhook and grants nothing for it. The QR asset
+    // on donate.html matches this URL. Change both together, and keep the host
+    // wise.com so the client guard cannot be tricked into a lookalike domain.
+    if (typeof window.WISE_DONATION_URL !== 'string') {
+        window.WISE_DONATION_URL = 'https://wise.com/pay/me/ewaldtb';
     }
 })();
