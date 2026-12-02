@@ -38,6 +38,16 @@ window.PAYSTACK_PUBLIC_KEY = 'pk_live_XXXXXXXX';   // or pk_test_ while testing
 
 Do **not** put the secret key here — public keys are safe to ship, secret keys are not.
 
+## 3b. Create checkout page
+
+Create `checkout.html` in the repo root (already done) that:
+- Loads `config.js` for `PAYSTACK_PUBLIC_KEY`, `PAYSTACK_VERIFY_URL`, `PAYSTACK_AMOUNT_KOBO`
+- Initializes Paystack inline.js modal on button click
+- Calls `POST /paystack/verify` with the reference after payment
+- Displays the returned licence key for the user to copy into the game
+
+The checkout page is served at `/checkout.html` with CSP allowing `js.paystack.co` and `checkout.paystack.com`.
+
 ## 4. Webhook (refunds + authoritative success)
 
 In Paystack dashboard → Settings → API Keys & Webhooks, add:

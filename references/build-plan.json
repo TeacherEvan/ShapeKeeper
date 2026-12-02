@@ -1,0 +1,94 @@
+{
+  "version": "2020-12",
+  "planName": "Paystack-ShapeKeeper Integration",
+  "description": "Enable Paystack R18 unlock lane for ShapeKeeper: create Paystack checkout page, configure public key, enable paywall, verify webhook, deploy to Vercel, and update family council",
+  "parentFolders": [
+    ".",
+    "convex"
+  ],
+  "steps": [
+    {
+      "stepId": "create-paystack-checkout",
+      "parentFolder": ".",
+      "description": "Create Paystack checkout.html page in root directory that initializes Paystack modal with public key and calls /paystack/verify on success",
+      "type": "create",
+      "targetFiles": ["checkout.html"],
+      "dependsOn": [],
+      "verificationCommands": [
+        "test -f checkout.html",
+        "grep -q 'PaystackPop' checkout.html"
+      ]
+    },
+    {
+      "stepId": "update-config-js",
+      "parentFolder": ".",
+      "description": "Update config.js: set PAYSTACK_PUBLIC_KEY from Paystack dashboard, enable PAYWALL_ENABLED=true, verify PAYSTACK_VERIFY_URL and LICENSE_VALIDATE_URL",
+      "type": "edit",
+      "targetFiles": ["config.js"],
+      "dependsOn": ["create-paystack-checkout"],
+      "verificationCommands": [
+        "grep -q \"PAYWALL_ENABLED = true\" config.js",
+        "grep -q \"PAYSTACK_PUBLIC_KEY\" config.js"
+      ]
+    },
+    {
+      "stepId": "verify-convex-functions",
+      "parentFolder": "convex",
+      "description": "Verify Paystack HTTP actions (/license/validate, /paystack/verify, /paystack/webhook) are deployed and working with current secret key",
+      "type": "verify",
+      "targetFiles": ["http.ts", "paystackAuth.ts", "licences.ts"],
+      "dependsOn": [],
+      "verificationCommands": [
+        "npx convex env list | grep -q PAYSTACK_SECRET_KEY",
+        "npx convex env list | grep -q PAYSTACK_AMOUNT_KOBO",
+        "npx convex env list | grep -q PAYSTACK_CURRENCY"
+      ]
+    },
+    {
+      "stepId": "verify-webhook-config",
+      "parentFolder": ".",
+      "description": "Verify Paystack webhook is configured in dashboard: URL=https://precise-ladybug-504.convex.site/paystack/webhook, Events=charge.success,charge.refunded",
+      "type": "verify",
+      "targetFiles": [],
+      "dependsOn": ["verify-convex-functions"],
+      "verificationCommands": [
+        "echo 'Manual step: Check Paystack dashboard Settings > API Keys & Webhooks'"
+      ]
+    },
+    {
+      "stepId": "deploy-vercel",
+      "parentFolder": ".",
+      "description": "Deploy to Vercel production: npx vercel --prod",
+      "type": "deploy",
+      "targetFiles": ["vercel.json", "checkout.html", "config.js"],
+      "dependsOn": ["update-config-js", "verify-webhook-config"],
+      "verificationCommands": [
+        "npx vercel --prod --scope=personal 2>&1 | grep -q 'https://'"
+      ]
+    },
+    {
+      "stepId": "test-integration",
+      "parentFolder": ".",
+      "description": "Test full Paystack flow: visit checkout.html, pay with test card, verify key returned, unlock levels 20+ in game",
+      "type": "test",
+      "targetFiles": [],
+      "dependsOn": ["deploy-vercel"],
+      "verificationCommands": [
+        "echo 'Manual step: Test with Paystack test card 4084 0840 8408 4081'"
+      ]
+    },
+    {
+      "stepId": "update-family-council",
+      "parentFolder": ".",
+      "description": "Post integration status update to Family Council Telegram group with deployment URLs and test results",
+      "type": "notify",
+      "targetFiles": [],
+      "dependsOn": ["test-integration"],
+      "verificationCommands": [
+        "echo 'Send Telegram message to Family Council group'"
+      ]
+    }
+  ],
+  "maxConcurrency": 2,
+  "maxRevisionCycles": 3
+}

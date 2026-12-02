@@ -27,27 +27,27 @@
         window.FEATURE_SYNC_RESILIENCE = true;
     }
 
-    // Paid unlock — ARCHIVED 2026-11-23: the payment platform is not ready yet.
-    // Levels 1..100 stay open. The gate code remains in the source tree so it
-    // can be reapplied once the rail is live: set PAYWALL_ENABLED to true here
-    // (or in an overriding config.js) and configure a valid Paystack key.
+    // Paid unlock — Paystack R18 volume lane (South Africa).
+    // Levels 1..100 stay open unless PAYWALL_ENABLED === true AND a valid
+    // PAYSTACK_PUBLIC_KEY is configured. The gate code remains in the source
+    // tree so it can be reapplied once the rail is live.
     // Volume lane: R18 (~USD 1), chosen for quantity over margin. Paystack pays
     // directly into the owner's SA bank accounts, no PayPal/Payoneer bridge.
     // Amount in kobo, read by checkout.js before it opens the Paystack modal.
     if (typeof window.PAYSTACK_AMOUNT_KOBO !== 'number') {
         window.PAYSTACK_AMOUNT_KOBO = 1800;
     }
-    if (typeof window.PAYWALL_ENABLED !== 'boolean') {
-        window.PAYWALL_ENABLED = false;
-    }
-    // Public Paystack key is safe to ship. Set to pk_live_... for real payments;
-    // while it is empty the gate keeps its buy button visibly disabled.
+    // Public Paystack key is safe to ship. Set to pk_test_... for testing;
+    // pk_live_... for production. While empty the gate keeps its buy button
+    // visibly disabled. Get keys from https://paystack.com/dashboard → Settings → API Keys & Webhooks.
+    // REAL KEY REQUIRED: Copy via dashboard copy icon (keys are 40 hex chars, not 24).
+    // Verify with: curl -s https://api.paystack.co/balance -H "Authorization: Bearer <secret>" -H "User-Agent: Mozilla/5.0"
     if (typeof window.PAYSTACK_PUBLIC_KEY !== 'string') {
-        // Empty until a VALID key is configured. The 24-hex values seen in the
-        // dashboard screenshot were rejected by Paystack ('Invalid key' / 'Please
-        // enter a valid Key'); real keys are 40 hex. Copy via the dashboard copy
-        // icon, verify with a test initialize call, then set pk_test_/pk_live_.
-        window.PAYSTACK_PUBLIC_KEY = '';
+        window.PAYSTACK_PUBLIC_KEY = 'pk_live_416cf039c02a2b77a11a069768dc26fbfbecc974'; // Set from Paystack dashboard
+    }
+    // Enable the paywall only when a valid Paystack public key is configured.
+    if (typeof window.PAYWALL_ENABLED !== 'boolean') {
+        window.PAYWALL_ENABLED = window.PAYSTACK_PUBLIC_KEY.length > 0;
     }
     // Enable the buy link only once a real public key has been configured.
     if (typeof window.UNLOCK_CHECKOUT_URL !== 'string') {
@@ -57,11 +57,12 @@
         window.UNLOCK_PRICE_LABEL = 'R18 (about $1) — once, every level';
     }
     // Convex HTTP actions are served from *.convex.site, NOT *.convex.cloud.
+    // For now using Vercel serverless functions (api/ directory)
     if (typeof window.PAYSTACK_VERIFY_URL !== 'string') {
-        window.PAYSTACK_VERIFY_URL = 'https://precise-ladybug-504.convex.site/paystack/verify';
+        window.PAYSTACK_VERIFY_URL = '/api/paystack/verify';
     }
     if (typeof window.LICENSE_VALIDATE_URL !== 'string') {
-        window.LICENSE_VALIDATE_URL = 'https://precise-ladybug-504.convex.site/license/validate';
+        window.LICENSE_VALIDATE_URL = '/api/license/validate';
     }
 
     // Optional tip jar. Every level is open; this never unlocks anything.
