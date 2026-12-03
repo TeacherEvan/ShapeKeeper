@@ -2,6 +2,7 @@
 // Works in serverless functions - persists across cold starts when KV configured
 
 import { sha256Hex, makeKey, keyHash } from './crypto.js';
+import { deriveLicenceKey } from './derive.mjs';
 import { paymentMatchesOrder, EXPECTED_KOBO, EXPECTED_CURRENCY } from './payment.js';
 import { logger } from './logger.js';
 
@@ -90,7 +91,10 @@ export async function mintLicence(reference, email, amountKobo) {
     return { key: existing.key, created: false, status: 'active' };
   }
 
-  const newKey = makeKey();
+  const newKey = await deriveLicenceKey(
+    reference,
+    process.env.PAYSTACK_SECRET_KEY ?? ''
+  ).catch(async () => (await import('./crypto.js')).makeKey());
   const kHash = await keyHash(newKey);
   const licence = {
     key: newKey,
@@ -109,6 +113,61 @@ export async function mintLicence(reference, email, amountKobo) {
 
   logger.info('Licence minted', { reference, keyHash: kHash, created: true });
   return { key: newKey, created: true, status: 'active' };
+}
+
+/**
+ * Bridge persistence: mirror the minted licence into the Convex durable
+ * ledger so a Vercel cold start can never orphan a paying customer. Both
+ * rails derive the SAME key from the reference (see derive.mjs), so whichever
+ * side writes first, validation on either surface agrees. Fire-and-safe:
+ * failures are logged, never thrown — the buyer's response must not depend
+ * on Convex availability.
+ */
+export async function persistBridge(reference, amountKobo, email) {
+  const url = (process.env.CONVEX_BRIDGE_URL || '').trim();
+  const token = (process.env.CONVEX_BRIDGE_TOKEN || '').trim();
+  if (!url || !token) return { bridged: false, reason: 'bridge not configured' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(`${url.replace(/\/$/, '')}/bridge/record-licence`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-bridge-token': token },
+      body: JSON.stringify({ reference, amountKobo, email: email || undefined }),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok !== true) {
+      return { bridged: false, status: res.status, reason: data?.reason || 'bridge rejected' };
+    }
+    return { bridged: true, minted: !!data.minted };
+  } catch (err) {
+    return { bridged: false, error: String(err?.message || err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function persistBridgeRevoke(reference) {
+  const url = (process.env.CONVEX_BRIDGE_URL || '').trim();
+  const token = (process.env.CONVEX_BRIDGE_TOKEN || '').trim();
+  if (!url || !token) return { bridged: false, reason: 'bridge not configured' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(`${url.replace(/\/$/, '')}/bridge/revoke-licence`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-bridge-token': token },
+      body: JSON.stringify({ reference }),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { bridged: res.ok && data?.ok === true, status: res.status };
+  } catch (err) {
+    return { bridged: false, error: String(err?.message || err) };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function getLicenceByKey(key) {

@@ -9,7 +9,7 @@
 // Vercel's body parser, reads the raw stream, verifies HMAC over those exact
 // bytes with a timing-safe compare, and only then parses the JSON.
 
-import { markRefunded, revokeByReference, isRefunded } from '../lib/license-store.js';
+import { markRefunded, revokeByReference, isRefunded, persistBridgeRevoke } from '../lib/license-store.js';
 import { logger, alertSignatureFailure, alertRefundedCharge, alertUnhandledEvent, alertWebhookError } from '../lib/logger.js';
 
 // Vercel Node serverless: disable automatic body parsing so we can hash the
@@ -137,6 +137,10 @@ export default async function handler(req, res) {
                 if (data.reference) {
                     await markRefunded(data.reference);
                     await revokeByReference(data.reference);
+                    const bridge = await persistBridgeRevoke(data.reference);
+                    if (!bridge.bridged) {
+                        logger.warn('Bridge revoke failed (tombstone kept locally)', { reference: data.reference, bridge });
+                    }
                     alertRefundedCharge(data.reference, { requestId });
                 }
                 break;

@@ -72,6 +72,15 @@ export default async function handler(req, res) {
       return res.status(402).json({ ok: false, reason });
     }
 
+    // Mirror into the Convex durable ledger BEFORE answering the buyer, so
+    // the licence exists server-side even if this instance evaporates a
+    // millisecond later. A bridge failure is logged, never surfaced to the
+    // buyer (the locally minted key remains valid).
+    const bridge = await persistBridge(reference, amount, email || undefined);
+    if (!bridge.bridged) {
+      logger.warn('Bridge persist failed (licence kept locally)', { reference, bridge });
+    }
+
     return res.status(200).json({ ok: true, key: minted.key, created: minted.created });
   } catch (err) {
     console.error('[paystack/verify] Error:', err.message, err.stack);

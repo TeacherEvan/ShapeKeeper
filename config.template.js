@@ -57,12 +57,13 @@
         window.UNLOCK_PRICE_LABEL = 'R18 (about $1) — once, every level';
     }
     // Convex HTTP actions are served from *.convex.site, NOT *.convex.cloud.
-    // For now using Vercel serverless functions (api/ directory)
+    // LICENSE_VALIDATE points at the DURABLE Convex ledger (survives cold
+    // starts; the Vercel /api/license/validate remains as an unused fallback).
     if (typeof window.PAYSTACK_VERIFY_URL !== 'string') {
         window.PAYSTACK_VERIFY_URL = '/api/paystack/verify';
     }
     if (typeof window.LICENSE_VALIDATE_URL !== 'string') {
-        window.LICENSE_VALIDATE_URL = '/api/license/validate';
+        window.LICENSE_VALIDATE_URL = 'https://precise-ladybug-504.convex.site/license/validate';
     }
 
     // Optional tip jar. Every level is open; this never unlocks anything.

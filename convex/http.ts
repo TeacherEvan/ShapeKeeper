@@ -2,6 +2,7 @@ import { httpRouter } from 'convex/server';
 import { httpAction } from './_generated/server';
 import { internal } from './_generated/api';
 import { isAllowedOrigin, paymentMatchesOrder, timingSafeHexEqual } from './paystackAuth';
+import { deriveLicenceKey } from './derive';
 
 /**
  * Public HTTP surface for Paystack unlock licences.
@@ -388,6 +389,102 @@ export async function cspReportHandler(_ctx: any, request: Request): Promise<Res
 }
 const cspReport = httpAction(cspReportHandler);
 
+/* -------------------------------------------------------------------------- */
+/* Bridge: Vercel verify → Convex durable ledger                               */
+/*                                                                              */
+/* api/paystack/verify.js confirms payments with Paystack (Vercel egress to    */
+/* api.paystack.co works; Convex prod egress does not) and mirrors the mint    */
+/* here so licences survive server cold starts. Token-guarded, server-to-      */
+/* server only, and minting goes through internal.licences.issue which is      */
+/* idempotent per reference — the webhook can race it without double-keying.  */
+/* -------------------------------------------------------------------------- */
+
+const BRIDGE_TOKEN_HEADER = 'x-bridge-token';
+
+async function bridgeTokenValid(request: Request): Promise<boolean> {
+    const expected = env.BRIDGE_TOKEN ?? '';
+    const provided = request.headers.get(BRIDGE_TOKEN_HEADER) ?? '';
+    if (typeof expected !== 'string' || expected.length < 32) return false;
+    return timingSafeHexEqual(provided, expected);
+}
+
+export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Promise<Response> {
+    const origin = allowedOrigin(request);
+    if (!origin) return json({ ok: false, reason: 'Origin not allowed' }, 403, null);
+    if (request.method !== 'POST') return json({ ok: false, reason: 'Method not allowed' }, 405, origin);
+    if (!(await bridgeTokenValid(request))) return json({ ok: false, reason: 'Invalid bridge token' }, 401, origin);
+
+    try {
+        let reference = '';
+        let email: string | undefined;
+        let amountKobo: number | null = null;
+        try {
+            const raw = await request.text();
+            if (raw.length > MAX_VERIFY_BODY_BYTES) {
+                return json({ ok: false, reason: 'Request too large' }, 413, origin);
+            }
+            const body = JSON.parse(raw);
+            reference = typeof body.reference === 'string' ? body.reference.trim() : '';
+            if (typeof body.email === 'string' && body.email.trim().length > 3 && body.email.includes('@')) {
+                email = body.email.trim().slice(0, 200);
+            }
+            if (typeof body.amountKobo === 'number' && Number.isFinite(body.amountKobo)) {
+                amountKobo = Math.min(Math.max(Math.round(body.amountKobo), 0), 10_000_000);
+            }
+        } catch {
+            return json({ ok: false, reason: 'Malformed request' }, 400, origin);
+        }
+        if (!/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
+            return json({ ok: false, reason: 'Invalid payment reference' }, 400, origin);
+        }
+
+        const secret = env.PAYSTACK_SECRET_KEY ?? '';
+        if (!secret) return json({ ok: false, reason: 'Not configured' }, 503, origin);
+
+        const key = await deriveLicenceKey(reference, secret);
+        const keyHash = await sha256Hex(key);
+        const r = (await ctx.runMutation(internal.licences.issue, {
+            keyHash,
+            reference,
+            amountKobo: amountKobo ?? 1800,
+        })) as { refunded?: boolean; created?: boolean; status?: string } | null;
+
+        if (r?.refunded) return json({ ok: false, reason: 'Reference was refunded' }, 402, origin);
+        return json({ ok: true, minted: !!r?.created, status: r?.status ?? 'active' }, 200, origin);
+    } catch (e: any) {
+        console.error('[bridge/record-licence] uncaught', String(e?.stack || e));
+        return json({ ok: false, stage: 'handler-threw', error: String(e?.message || e) }, 500, origin);
+    }
+}
+const bridgeRecordLicence = httpAction(bridgeRecordLicenceHandler);
+
+export async function bridgeRevokeLicenceHandler(ctx: any, request: Request): Promise<Response> {
+    const origin = allowedOrigin(request);
+    if (!origin) return json({ ok: false, reason: 'Origin not allowed' }, 403, null);
+    if (request.method !== 'POST') return json({ ok: false, reason: 'Method not allowed' }, 405, origin);
+    if (!(await bridgeTokenValid(request))) return json({ ok: false, reason: 'Invalid bridge token' }, 401, origin);
+
+    let reference = '';
+    try {
+        const raw = await request.text();
+        if (raw.length > MAX_VERIFY_BODY_BYTES) return json({ ok: false, reason: 'Request too large' }, 413, origin);
+        const body = JSON.parse(raw);
+        reference = typeof body.reference === 'string' ? body.reference.trim() : '';
+    } catch {
+        return json({ ok: false, reason: 'Malformed request' }, 400, origin);
+    }
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
+        return json({ ok: false, reason: 'Invalid payment reference' }, 400, origin);
+    }
+
+    // Tombstone first (webhook parity): an out-of-order late charge.success
+    // must never resurrect a refunded payment.
+    await ctx.runMutation(internal.licences.markRefunded, { reference });
+    await ctx.runMutation(internal.licences.revokeByReference, { reference });
+    return json({ ok: true, revoked: true }, 200, origin);
+}
+const bridgeRevokeLicence = httpAction(bridgeRevokeLicenceHandler);
+
 const http = httpRouter();
 http.route({ path: '/license/validate', method: 'POST', handler: validateLicense });
 http.route({ path: '/license/validate', method: 'OPTIONS', handler: httpAction(async (_ctx, req) =>
@@ -396,6 +493,8 @@ http.route({ path: '/paystack/verify', method: 'POST', handler: verifyPayment })
 http.route({ path: '/paystack/verify', method: 'OPTIONS', handler: httpAction(async (_ctx, req) =>
     new Response(null, { status: 204, headers: cors(allowedOrigin(req)) })) });
 http.route({ path: '/paystack/webhook', method: 'POST', handler: paystackWebhook });
+http.route({ path: '/bridge/record-licence', method: 'POST', handler: bridgeRecordLicence });
+http.route({ path: '/bridge/revoke-licence', method: 'POST', handler: bridgeRevokeLicence });
 http.route({ path: '/csp-report', method: 'POST', handler: cspReport });
 
 export default http;
