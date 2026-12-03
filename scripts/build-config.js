@@ -43,7 +43,11 @@ function main() {
   const paywallEnabledFinal = paywallEnabledOverride !== '' ? boolEnv('PAYWALL_ENABLED', paywallEnabled) : paywallEnabled;
 
   const convexUrl = getEnv('CONVEX_URL', 'https://precise-ladybug-504.convex.cloud');
-  const paypalDonationEndpoint = getEnv('PAYPAL_DONATION_ENDPOINT', '');
+  // Empty env must NOT wipe the template default for the PayPal endpoint:
+  // the tip flow only needs PATH activation (the endpoint itself 503s until
+  // PAYPAL_CLIENT_ID/SECRET exist), so an unset env keeps the template value.
+  const paypalDonationEndpoint = getEnv('PAYPAL_DONATION_ENDPOINT');
+  const paypalDonationFinal = paypalDonationEndpoint || '/api/paypal/create-order';
   const wiseDonationUrl = getEnv('WISE_DONATION_URL', 'https://wise.com/pay/me/ewaldtb');
   const donationUrl = getEnv('DONATION_URL', 'donate.html');
 
@@ -75,7 +79,7 @@ function main() {
   // PAYPAL_DONATION_ENDPOINT
   content = content.replace(
     /window\.PAYPAL_DONATION_ENDPOINT\s*=\s*['\"][^'\"]*['\"]/,
-    `window.PAYPAL_DONATION_ENDPOINT = '${paypalDonationEndpoint}'`
+    `window.PAYPAL_DONATION_ENDPOINT = '${paypalDonationFinal}'`
   );
 
   // WISE_DONATION_URL
@@ -106,7 +110,7 @@ function main() {
   console.log(`   PAYSTACK_AMOUNT_KOBO: ${paystackAmountKobo}`);
   console.log(`   PAYWALL_ENABLED: ${paywallEnabledFinal}`);
   console.log(`   CONVEX_URL: ${convexUrl}`);
-  console.log(`   PAYPAL_DONATION_ENDPOINT: ${paypalDonationEndpoint ? 'SET' : 'empty'}`);
+  console.log(`   PAYPAL_DONATION_ENDPOINT: ${paypalDonationFinal ? 'SET' : 'empty'}`);
   console.log(`   WISE_DONATION_URL: ${wiseDonationUrl}`);
   console.log(`   DONATION_URL: ${donationUrl}`);
 }
