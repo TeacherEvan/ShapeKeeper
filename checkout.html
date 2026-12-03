@@ -28,25 +28,16 @@
  <p id="msg" role="status"></p>
  <div id="keyDisplay" class="key-display" role="status" aria-live="polite"></div>
 </main>
+<script src="config.js"></script>
 <script>
-// Load config first (provides PAYSTACK_PUBLIC_KEY, PAYSTACK_VERIFY_URL, etc.)
-// Config is loaded via <script src="config.js"> in index.html, but checkout.html is standalone.
-// We'll fetch config from the same origin.
-async function loadConfig() {
-  try {
-    const res = await fetch('/config.js');
-    const text = await res.text();
-    // Execute config.js to set window globals
-    const fn = new Function(text);
-    fn();
-  } catch (e) {
-    console.warn('[checkout] Could not load config.js:', e);
-  }
-}
+// Config is loaded as a normal external script ABOVE so window globals
+// (PAYSTACK_PUBLIC_KEY, PAYSTACK_VERIFY_URL, PAYSTACK_AMOUNT_KOBO) exist
+// before this code runs. Fetching remote text and running it through a
+// Function constructor would be blocked by the site CSP (script-src has no
+// 'unsafe-eval') and silently left the payment button disabled forever.
+// External script = CSP 'self' = allowed.
 
-async function initPaystack() {
-  await loadConfig();
-
+function initPaystack() {
   const msg = document.getElementById('msg');
   const btn = document.getElementById('pay');
   const keyDisplay = document.getElementById('keyDisplay');
