@@ -1,13 +1,33 @@
 // Vercel Serverless Function: PayPal Create Order
 // POST /api/paypal/create-order
-// Body: { amount?: number, currency?: 'USD'|'ZAR', intent?: 'CAPTURE'|'AUTHORIZE' }
-// Returns: { id: string, status: string, approveUrl: string }
+// Body: { amount_usd: '1.00'|'3.00'|'5.00'|'10.00', reference_id?: string }
+// (amount/currency/intent accepted as fallback aliases)
+// Returns: { id, status, approve_url, approveUrl? } — the browser
+// (scripts/donation-paypal.js) drives off `approve_url`.
+//
+// TIPS ONLY: donations never unlock anything; the amount is a whitelisted
+// tip size, not an order total from the client. Uncaptured PayPal orders
+// auto-void after ~3 days, so the return URL carries PayPal's ?token=
+// (order id) and donate.html captures it via /api/paypal/capture-order.
 
 import { checkRateLimit } from '../lib/license-store.js';
 
 const PAYPAL_API = process.env.PAYPAL_API_URL || 'https://api-m.paypal.com'; // sandbox: api-m.sandbox.paypal.com
 const PAYPAL_CLIENT_ID = process.env.PAYPAL_CLIENT_ID;
 const PAYPAL_CLIENT_SECRET = process.env.PAYPAL_CLIENT_SECRET;
+
+// Tip sizes the donate page offers, hard-pinned server-side. A blocked
+// client value can never mint an arbitrary-amount order.
+const ALLOWED_TIP_AMOUNTS = new Set(['1.00', '3.00', '5.00', '10.00']);
+const DEFAULT_TIP = '3.00';
+
+function normalizeTipAmount(raw) {
+  // Accept "3", "3.0", "3.00" -> canonical two-decimal string.
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return DEFAULT_TIP;
+  const fixed = value.toFixed(2);
+  return ALLOWED_TIP_AMOUNTS.has(fixed) ? fixed : DEFAULT_TIP;
+}
 
 async function getAccessToken() {
   const auth = Buffer.from(`${PAYPAL_CLIENT_ID}:${PAYPAL_CLIENT_SECRET}`).toString('base64');
@@ -53,12 +73,16 @@ export default async function handler(req, res) {
     return res.status(503).json({ error: 'PayPal not configured' });
   }
 
-  const amount = Number(req.body?.amount) || 1.00; // default $1
-  const currency = req.body?.currency || 'USD';
-  const intent = req.body?.intent || 'CAPTURE';
+  const amount = normalizeTipAmount(req.body?.amount_usd ?? req.body?.amount);
+  const referenceId = String(req.body?.reference_id ?? '').slice(0, 100) || undefined;
 
   try {
     const accessToken = await getAccessToken();
+
+    // return_url gets PayPal's {token} substitution — that token is the order
+    // id donate.html captures server-side on return. Without it an approved
+    // tip would stay uncaptured and PayPal auto-voids it after ~3 days.
+    const origin = corsOrigin || 'https://shape-keeper.vercel.app';
 
     const orderRes = await fetch(`${PAYPAL_API}/v2/checkout/orders`, {
       method: 'POST',
@@ -68,17 +92,18 @@ export default async function handler(req, res) {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        intent,
+        intent: 'CAPTURE',
         purchase_units: [{
-          amount: { currency_code: currency, value: amount.toFixed(2) },
-          description: 'ShapeKeeper tip — thank you!',
+          amount: { currency_code: 'USD', value: amount },
+          description: 'ShapeKeeper tip — thank you! Nothing is unlocked by donating.',
+          ...(referenceId ? { custom_id: referenceId } : {}),
         }],
         application_context: {
           brand_name: 'ShapeKeeper',
           landing_page: 'NO_PREFERENCE',
           user_action: 'PAY_NOW',
-          return_url: `${corsOrigin}/donate.html?paypal=success`,
-          cancel_url: `${corsOrigin}/donate.html?paypal=cancel`,
+          return_url: `${origin}/donate.html?paypal=success&token={token}`,
+          cancel_url: `${origin}/donate.html?paypal=cancel`,
         },
       }),
     });
@@ -94,7 +119,8 @@ export default async function handler(req, res) {
     return res.status(200).json({
       id: order.id,
       status: order.status,
-      approveUrl: approveLink,
+      // The browser contract (scripts/donation-paypal.js) reads approve_url.
+      approve_url: approveLink,
     });
   } catch (err) {
     console.error('[paypal/create-order]', err);

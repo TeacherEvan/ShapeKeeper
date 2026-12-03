@@ -70,3 +70,68 @@
         }
     });
 })();
+
+/*
+ * Capture on return from PayPal.
+ *
+ * PayPal redirects back to /donate.html?paypal=success&token=<order id>
+ * (the {token} substitution configured in api/paypal/create-order.js). An
+ * approved order is NOT money until it is captured — uncaptured orders
+ * auto-void after ~3 days — so this handler finishes the tip server-side.
+ */
+(function capturePaypalReturn() {
+    'use strict';
+
+    let params;
+    try {
+        params = new URLSearchParams(window.location.search);
+    } catch (_) {
+        return;
+    }
+    const outcome = params.get('paypal');
+    if (!outcome) return;
+
+    const status = document.getElementById('paypalDonationStatus');
+    if (outcome === 'cancel') {
+        if (status) status.textContent = 'PayPal donation cancelled. Nothing was charged — thank you for looking anyway!';
+        // Clean the URL so a refresh does not re-report the old outcome.
+        window.history.replaceState({}, document.title, '/donate.html');
+        return;
+    }
+    if (outcome !== 'success') return;
+
+    const orderID = (params.get('token') || '').trim();
+    if (!orderID || !/^[A-Z0-9]{10,30}$/i.test(orderID)) {
+        if (status) status.textContent = 'Returned from PayPal but no order token was found. If you were charged, contact support with your PayPal receipt.';
+        window.history.replaceState({}, document.title, '/donate.html');
+        return;
+    }
+
+    const finish = function (message) {
+        if (status) status.textContent = message;
+        window.history.replaceState({}, document.title, '/donate.html');
+    };
+
+    fetch('/api/paypal/capture-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ orderID: orderID }),
+    })
+        .then(function (response) {
+            if (!response.ok) throw new Error('capture_failed');
+            return response.json();
+        })
+        .then(function (data) {
+            if (data && (data.status === 'COMPLETED' || data.captureId)) {
+                finish('Tip received — thank you for supporting ShapeKeeper! 💛');
+            } else {
+                finish('PayPal has the tip pending. It can take a moment; thank you either way!');
+            }
+        })
+        .catch(function () {
+            // The order status is authoritative server-side; a transient
+            // hiccup here must not double-capture. Report and stop.
+            finish('Could not confirm the tip just now. If PayPal charged you, it is safe — email the receipt to lea4botha@gmail.com and we will check.');
+        });
+})();
