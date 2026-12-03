@@ -1,99 +1,171 @@
 // Vercel Serverless Function: Paystack Webhook
 // POST /api/paystack/webhook
 // Handles: charge.success, charge.refunded
-// Verifies HMAC-SHA512 signature against PAYSTACK_SECRET_KEY
+//
+// Signature rule (Paystack): x-paystack-signature = HMAC-SHA512(raw request
+// body, secret key) as 128 lowercase hex chars. It is NOT a plain digest of
+// the parsed body — re-serialising JSON changes bytes, which made this
+// handler reject every legitimate Paystack event. So this function disables
+// Vercel's body parser, reads the raw stream, verifies HMAC over those exact
+// bytes with a timing-safe compare, and only then parses the JSON.
 
-import { markRefunded, revokeLicence, getLicenceByKey, isRefunded } from '../lib/license-store.js';
+import { markRefunded, revokeByReference, isRefunded } from '../lib/license-store.js';
 import { logger, alertSignatureFailure, alertRefundedCharge, alertUnhandledEvent, alertWebhookError } from '../lib/logger.js';
 
+// Vercel Node serverless: disable automatic body parsing so we can hash the
+// exact bytes Paystack signed. With bodyParser true, req.body is a re-arsed
+// object whose JSON.stringify() output is NOT guaranteed to match raw bytes.
+export const config = { api: { bodyParser: false } };
+
+const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
+
+const HEX_128 = /^[0-9a-f]{128}$/;
+
+/** Constant-time compare once both sides are known-good 128-char hex. */
+function timingSafeHexEqual(a, b) {
+    let diff = a.length ^ b.length;
+    const maxLen = Math.max(a.length, b.length);
+    for (let i = 0; i < maxLen; i++) {
+        diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+    }
+    return diff === 0;
+}
+
+async function readRawBody(req) {
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of req) {
+        total += chunk.length;
+        if (total > MAX_WEBHOOK_BODY_BYTES) return null;
+        chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+}
+
+async function hmacSha512Hex(secret, message) {
+    const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(secret),
+        { name: 'HMAC', hash: 'SHA-512' },
+        false,
+        ['sign']
+    );
+    const sigBytes = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+    return Array.from(new Uint8Array(sigBytes))
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('');
+}
+
 export default async function handler(req, res) {
-  // Paystack sends webhooks as POST with JSON body
-  // No CORS needed - this is server-to-server
+    const requestId = req.headers['x-vercel-invocation-id'] || req.headers['x-request-id'];
 
-  const requestId = req.headers['x-vercel-invocation-id'] || req.headers['x-request-id'];
-
-  if (req.method !== 'POST') {
-    logger.warn('Method not allowed', { method: req.method, requestId });
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
-
-  const secret = process.env.PAYSTACK_SECRET_KEY;
-  if (!secret) {
-    logger.error('Webhook not configured: PAYSTACK_SECRET_KEY missing', { requestId });
-    return res.status(503).json({ error: 'Webhook not configured' });
-  }
-
-  // Verify signature
-  const signature = req.headers['x-paystack-signature'];
-  if (!signature) {
-    alertSignatureFailure({ requestId, hasSignature: false });
-    return res.status(401).json({ error: 'Missing signature' });
-  }
-
-  const hash = await crypto.subtle.digest(
-    'SHA-512',
-    new TextEncoder().encode(JSON.stringify(req.body) + secret)
-  );
-  const expectedSignature = Array.from(new Uint8Array(hash))
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-
-  if (signature !== expectedSignature) {
-    alertSignatureFailure({ requestId, hasSignature: true, signatureMatch: false });
-    return res.status(401).json({ error: 'Invalid signature' });
-  }
-
-  const event = req.body?.event;
-  const data = req.body?.data;
-
-  if (!event || !data) {
-    logger.warn('Invalid payload', { requestId, hasEvent: !!event, hasData: !!data });
-    return res.status(400).json({ error: 'Invalid payload' });
-  }
-
-  logger.info('Paystack webhook received', { requestId, event, reference: data.reference });
-
-  try {
-    switch (event) {
-      case 'charge.success': {
-        // Payment succeeded - license already minted via /verify endpoint
-        // But we can double-check and ensure license exists
-        if (data.reference) {
-          const refunded = await isRefunded(data.reference);
-          if (refunded) {
-            // Was refunded, now paid again - clear refund flag
-            logger.info('charge.success for previously refunded reference', { requestId, reference: data.reference });
-          }
-        }
-        logger.info('charge.success processed', { requestId, reference: data.reference });
-        break;
-      }
-
-      case 'charge.refunded': {
-        // Payment refunded - revoke license
-        if (data.reference) {
-          await markRefunded(data.reference);
-          alertRefundedCharge(data.reference, { requestId });
-        }
-        break;
-      }
-
-      case 'transfer.success':
-      case 'transfer.failed':
-      case 'transfer.reversed':
-        // Payout events - log for reconciliation
-        logger.info('Transfer event', { requestId, event, data });
-        break;
-
-      default:
-        alertUnhandledEvent(event, { requestId });
+    if (req.method !== 'POST') {
+        logger.warn('Method not allowed', { method: req.method, requestId });
+        return res.status(405).json({ error: 'Method not allowed' });
     }
 
-    // Always return 200 to acknowledge receipt (Paystack requirement)
-    return res.status(200).json({ received: true });
-  } catch (err) {
-    alertWebhookError(err, { requestId, event });
-    // Still return 200 to avoid Paystack retrying (we logged the error)
-    return res.status(200).json({ received: true, error: err.message });
-  }
+    const secret = process.env.PAYSTACK_SECRET_KEY;
+    if (!secret) {
+        logger.error('Webhook not configured: PAYSTACK_SECRET_KEY missing', { requestId });
+        return res.status(503).json({ error: 'Webhook not configured' });
+    }
+
+    // Raw body BEFORE any signature work: both the HMAC and the JSON must
+    // come from the bytes Paystack actually sent.
+    let raw = null;
+    try {
+        raw = await readRawBody(req);
+    } catch (err) {
+        logger.error('Could not read webhook body', { requestId, err: err?.message });
+        return res.status(400).json({ error: 'Could not read body' });
+    }
+    if (raw === null) {
+        return res.status(413).json({ error: 'Payload too large' });
+    }
+
+    // Verify signature: Paystack signs HMAC-SHA512 over the raw body.
+    const signature = req.headers['x-paystack-signature'];
+    if (!signature || typeof signature !== 'string' || !HEX_128.test(signature)) {
+        // Cap untrusted input before the constant-time loop: a huge header
+        // must not inflate compare cost, and a non-hex signature can never
+        // match the 128-hex output anyway.
+        alertSignatureFailure({ requestId, hasSignature: !!signature, signatureLength: signature ? signature.length : 0 });
+        return res.status(401).json({ error: 'Invalid signature' });
+    }
+
+    const expectedSignature = await hmacSha512Hex(secret, raw);
+    if (!timingSafeHexEqual(signature.toLowerCase(), expectedSignature)) {
+        alertSignatureFailure({ requestId, hasSignature: true, signatureMatch: false });
+        return res.status(401).json({ error: 'Invalid signature' });
+    }
+
+    let event = null;
+    try {
+        event = JSON.parse(raw);
+    } catch {
+        return res.status(400).json({ error: 'Malformed JSON' });
+    }
+
+    const eventType = event?.event;
+    const data = event?.data;
+
+    if (!eventType || !data) {
+        logger.warn('Invalid payload', { requestId, hasEvent: !!eventType, hasData: !!data });
+        return res.status(400).json({ error: 'Invalid payload' });
+    }
+
+    logger.info('Paystack webhook received', { requestId, event: eventType, reference: data.reference });
+
+    try {
+        switch (eventType) {
+            case 'charge.success': {
+                // Payment went through. The licence is normally minted by the
+                // /verify endpoint; a missing verify (closed tab, retry race)
+                // is healed next time the buyer's reference is verified, and
+                // the Convex webhook path mints here. What matters NOW is that
+                // a previously refunded reference cannot resurrect: if the
+                // refund tombstone exists, keep it (verify re-checks it).
+                const refunded = await isRefunded(data.reference);
+                logger.info('charge.success processed', { requestId, reference: data.reference, previouslyRefunded: !!refunded });
+                break;
+            }
+
+            case 'charge.refunded': {
+                // Tombstone FIRST (an out-of-order late charge.success must
+                // not mint active licences for refunded money), then revoke
+                // the licence record itself so /license/validate rejects it.
+                if (data.reference) {
+                    await markRefunded(data.reference);
+                    await revokeByReference(data.reference);
+                    alertRefundedCharge(data.reference, { requestId });
+                }
+                break;
+            }
+
+            case 'refund.processed':
+            case 'refund.pending':
+            case 'refund.processing':
+                // Refund lifecycle events — only charge.refunded verdicts as
+                // final; log the intermediate states for reconciliation.
+                logger.info('Refund lifecycle event', { requestId, event: eventType, reference: data?.reference });
+                break;
+
+            case 'transfer.success':
+            case 'transfer.failed':
+            case 'transfer.reversed':
+                // Payout events - log for reconciliation
+                logger.info('Transfer event', { requestId, event: eventType });
+                break;
+
+            default:
+                alertUnhandledEvent(eventType, { requestId });
+        }
+
+        // Always return 200 to acknowledge receipt (Paystack requirement)
+        return res.status(200).json({ received: true });
+    } catch (err) {
+        alertWebhookError(err, { requestId, event: eventType });
+        // Still return 200 to avoid Paystack retrying (we logged the error)
+        return res.status(200).json({ received: true, error: err.message });
+    }
 }

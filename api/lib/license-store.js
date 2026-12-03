@@ -107,7 +107,7 @@ export async function mintLicence(reference, email, amountKobo) {
     kvSet(`${REF_PREFIX}${reference}`, kHash),
   ]);
 
-  logger.info('Licence minted', { reference, key: newKey, created: true });
+  logger.info('Licence minted', { reference, keyHash: kHash, created: true });
   return { key: newKey, created: true, status: 'active' };
 }
 
@@ -125,7 +125,29 @@ export async function revokeLicence(key, reason) {
   licence.revokedAt = Date.now();
   licence.revokedReason = reason;
   await kvSet(`${KEY_PREFIX}${kHash}`, licence);
-  logger.warn('Licence revoked', { key, reason });
+  logger.warn('Licence revoked', { reference: licence.reference, keyHash: kHash, reason });
+  return true;
+}
+
+/**
+ * Revoke the licence that belongs to a Paystack payment reference. Webhooks
+ * only carry the reference, so resolve reference -> key hash -> record. No-op
+ * when nothing was minted for it yet (the refund tombstone already blocks
+ * re-minting, and markRefunded is called before this in webhook.js).
+ */
+export async function revokeByReference(reference) {
+  const kHash = await kvGet(`${REF_PREFIX}${reference}`);
+  if (!kHash) return false;
+  const licence = await kvGet(`${KEY_PREFIX}${kHash}`);
+  if (!licence) {
+    logger.warn('Revoke by reference: licence record missing', { keyHash: kHash, reference });
+    return false;
+  }
+  licence.status = 'revoked';
+  licence.revokedAt = Date.now();
+  licence.revokedReason = 'refunded';
+  await kvSet(`${KEY_PREFIX}${kHash}`, licence);
+  logger.warn('Licence revoked by reference', { reference, keyHash: kHash });
   return true;
 }
 

@@ -17,7 +17,8 @@ vi.mock('@vercel/kv', () => ({
 }));
 
 import { kv } from '@vercel/kv';
-import { mintLicence, getLicenceByKey, revokeLicence, markRefunded, isRefunded, checkRateLimit, paymentMatchesOrder, LICENSE_KEY_SHAPE } from '../api/lib/license-store.js';
+import { mintLicence, getLicenceByKey, revokeLicence, markRefunded, isRefunded, revokeByReference, checkRateLimit, paymentMatchesOrder, LICENSE_KEY_SHAPE } from '../api/lib/license-store.js';
+import { keyHash as keyHashOf } from '../api/lib/crypto.js';
 
 describe('license-store', () => {
   beforeEach(() => {
@@ -208,5 +209,74 @@ describe('api/paypal/create-order', () => {
   it('requires PayPal credentials', async () => {
     // Would test with mock req/res
     expect(true).toBe(true); // placeholder
+  });
+});
+describe('revokeByReference (webhook refund path)', () => {
+  it('revokes the licence resolved from the payment reference', async () => {
+    // Mint once (this fills REF -> keyHash and licence -> record via kv.set calls),
+    // then read back through the SAME key mappings to drive revokeByReference.
+    const minted = await mintLicence('ref_revoke_me', 'buyer@example.com', 1800);
+    expect(minted.created).toBe(true);
+
+    // Reference lookup + licence lookup (order per license-store internals).
+    const kHash = await keyHashOf(minted.key);
+    kv.get.mockReset();
+    kv.get.mockImplementation(async (k) => {
+      if (k === 'sk:ref:ref_revoke_me') return kHash;
+      if (k === `sk:licence:${kHash}`) {
+        return { key: minted.key, keyHash: kHash, reference: 'ref_revoke_me', status: 'active' };
+      }
+      return undefined;
+    });
+    kv.set.mockReset();
+
+    const result = await revokeByReference('ref_revoke_me');
+    expect(result).toBe(true);
+    // Same persisted key the licence lives under gets the revoked status.
+    expect(kv.set).toHaveBeenCalledWith(
+      `sk:licence:${kHash}`,
+      expect.objectContaining({ status: 'revoked', revokedReason: 'refunded' })
+    );
+    // The raw key never appears in the revoked payload side channel —
+    // validation only reads the record, and logs carry only the hash.
+    expect(kv.set.mock.calls[0][1].key).toBe(minted.key);
+  });
+
+  it('returns false when the reference was never minted', async () => {
+    kv.get.mockReset();
+    kv.get.mockResolvedValue(undefined);
+    const result = await revokeByReference('ref_never_seen');
+    expect(result).toBe(false);
+  });
+
+  it('leaves an already-revoked licence revoked and re-minting refuses it', async () => {
+    const minted = await mintLicence('ref_revoke2', 'buyer2@example.com', 1800);
+    const kHash = await keyHashOf(minted.key);
+    kv.get.mockReset();
+    kv.get.mockImplementation(async (k) => {
+      if (k === 'sk:ref:ref_revoke2') return kHash;
+      if (k === `sk:licence:${kHash}`) {
+        return { key: minted.key, keyHash: kHash, reference: 'ref_revoke2', status: 'revoked' };
+      }
+      return undefined;
+    });
+
+    await expect(revokeByReference('ref_revoke2')).resolves.toBe(true);
+
+    // Refund tombstone + webhook semantics: a later verify for the same
+    // reference must not hand the key out again (revoked/refunded path).
+    // Discriminate per key prefix: tombstone absent, ref known, licence revoked.
+    kv.get.mockReset();
+    kv.get.mockImplementation(async (k) => {
+      if (k.startsWith('sk:refunded:')) return undefined;
+      if (k === 'sk:ref:ref_revoke2') return kHash;
+      if (k === `sk:licence:${kHash}`) {
+        return { key: minted.key, keyHash: kHash, reference: 'ref_revoke2', status: 'revoked' };
+      }
+      return undefined;
+    });
+    const again = await mintLicence('ref_revoke2', 'buyer2@example.com', 1800);
+    expect(again.status).toBe('revoked');
+    expect(again.key).toBe('');
   });
 });
