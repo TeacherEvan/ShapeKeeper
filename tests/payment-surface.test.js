@@ -22,7 +22,8 @@ describe('checkout.html loads config CSP-safely (P1: inline scripts are eval-blo
   });
 
   it('contains NO inline script blocks (CSP script-src blocks them silently)', () => {
-    const inline = html.match(/<script(?![^>]*src=)[^>]*>[\s\S]*?<\/script>/g) || [];
+    const htmlNoComments = html.replace(/<!--[\s\S]*?-->/g, '');
+    const inline = htmlNoComments.match(/<script(?![^>]*src=)[^>]*>[\s\S]*?<\/script>/g) || [];
     expect(inline).toEqual([]);
   });
 

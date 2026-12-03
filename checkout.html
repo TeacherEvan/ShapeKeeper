@@ -20,8 +20,8 @@
  .key-display.show { display:block; }
 </style>
 <!-- Order matters: config.js sets the window globals, scripts/checkout.js reads
-     them. Both are external scripts because the strict site CSP (script-src
-     'self', no 'unsafe-inline'/'unsafe-eval') BLOCKS any inline <script> block
+     them. Both are external files because the strict site CSP (script-src
+     'self', no 'unsafe-inline' or 'unsafe-eval') BLOCKS an inline script block
      on this page — which previously left the pay button with no handler at all. -->
 <script src="config.js"></script>
 <script src="scripts/checkout.js" defer></script>
