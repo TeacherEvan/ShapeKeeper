@@ -39,6 +39,12 @@ describe('checkout.html loads config CSP-safely (P1: inline scripts are eval-blo
     expect(logic).toContain('sessionStorage.setItem');
     expect(logic).toContain('handler.openIframe()');
   });
+
+  it('never hands Paystack an async callback (inline.js rejects AsyncFunction)', () => {
+    const logic = read('scripts/checkout.js');
+    expect(logic).not.toMatch(/callback:\s*async/);
+    expect(logic).not.toMatch(/onClose:\s*async/);
+  });
 });
 
 describe('dashboard payment shortcut (above the LET\'S GO! button)', () => {

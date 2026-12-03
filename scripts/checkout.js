@@ -56,39 +56,12 @@ function initPaystack() {
             product: 'shapekeeper-unlock',
             levels: '20-100'
           },
-          callback: async function (response) {
-            // Payment approved in the modal — verify server-side before
-            // trusting it. The licence key is minted by the verify endpoint
-            // only when Paystack's own API says status=success AND the exact
-            // amount AND currency matched.
-            msg.textContent = 'Verifying payment…';
-            try {
-              const verifyRes = await fetch(verifyUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ reference: response.reference })
-              });
-              const data = await verifyRes.json();
-              if (!verifyRes.ok) throw new Error(data.reason || 'Verification failed');
-
-              if (data.ok && data.key) {
-                keyDisplay.textContent = 'Your licence key: ' + data.key;
-                keyDisplay.classList.add('show');
-                msg.textContent = 'Payment verified! Your unlock is already active in this tab — and the key above works if you play on another device.';
-                // Hand the licence to the game: on next load, UnlockGate's
-                // adoptSessionLicence() verifies + persists it to localStorage.
-                sessionStorage.setItem('paystack_licence_key', data.key);
-                sessionStorage.setItem('paystack_licence_reference', response.reference);
-              } else {
-                throw new Error(data.reason || 'Payment could not be verified');
-              }
-            } catch (err) {
-              msg.textContent = err.message || 'Verification failed. Please contact support with your reference: ' + response.reference;
-              keyDisplay.classList.remove('show');
-            } finally {
-              btn.disabled = false;
-              btn.textContent = 'Pay R18 with Paystack';
-            }
+          // NB: Paystack's inline.js validator identifies functions with
+          // Object.prototype.toString — '[object Function]' — which async
+          // functions fail ('[object AsyncFunction]') and setup() throws
+          // 'Attribute callback must be a valid function'. Keep these plain.
+          callback: function (response) {
+            verifyAndDeliverKey(response.reference);
           },
           onClose: function () {
             msg.textContent = 'Payment window closed. No charge was made.';
@@ -103,6 +76,37 @@ function initPaystack() {
         btn.textContent = 'Pay R18 with Paystack';
       }
     });
+  }
+
+  async function verifyAndDeliverKey(reference) {
+    msg.textContent = 'Verifying payment…';
+    try {
+      const verifyRes = await fetch(verifyUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reference })
+      });
+      const data = await verifyRes.json();
+      if (!verifyRes.ok) throw new Error(data.reason || 'Verification failed');
+
+      if (data.ok && data.key) {
+        keyDisplay.textContent = 'Your licence key: ' + data.key;
+        keyDisplay.classList.add('show');
+        msg.textContent = 'Payment verified! Your unlock is already active in this tab — and the key above works if you play on another device.';
+        // Hand the licence to the game: on next load, UnlockGate's
+        // adoptSessionLicence() verifies + persists it to localStorage.
+        sessionStorage.setItem('paystack_licence_key', data.key);
+        sessionStorage.setItem('paystack_licence_reference', reference);
+      } else {
+        throw new Error(data.reason || 'Payment could not be verified');
+      }
+    } catch (err) {
+      msg.textContent = err.message || 'Verification failed. Please contact support with your reference: ' + reference;
+      keyDisplay.classList.remove('show');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Pay R18 with Paystack';
+    }
   }
 
   // Load Paystack inline script if it is not here yet, then wire the button.
