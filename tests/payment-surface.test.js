@@ -13,22 +13,30 @@ import { resolve } from 'node:path';
 
 const read = (p) => readFileSync(resolve(process.cwd(), p), 'utf8');
 
-describe('checkout.html loads config CSP-safely (P1: new Function is eval-blocked)', () => {
+describe('checkout.html loads config CSP-safely (P1: inline scripts are eval-blocked)', () => {
   const html = read('checkout.html');
 
-  it('mounts config.js as an external script before the inline logic', () => {
+  it('mounts config.js and the checkout logic as external scripts only', () => {
     expect(html).toMatch(/<script src="config\.js"><\/script>/);
+    expect(html).toMatch(/<script src="scripts\/checkout\.js" defer><\/script>/);
   });
 
-  it('never evaluates config via new Function / eval', () => {
+  it('contains NO inline script blocks (CSP script-src blocks them silently)', () => {
+    const inline = html.match(/<script(?![^>]*src=)[^>]*>[\s\S]*?<\/script>/g) || [];
+    expect(inline).toEqual([]);
+  });
+
+  it('never evaluates config via new Function / eval anywhere on the page', () => {
     expect(html).not.toMatch(/new\s+Function\(/);
     expect(html).not.toMatch(/\beval\(/);
   });
 
-  it('keeps the Paystack inline script load + verify call wired', () => {
-    expect(html).toContain('https://js.paystack.co/v1/inline.js');
-    expect(html).toContain('PAYSTACK_VERIFY_URL');
-    expect(html).toContain('sessionStorage.setItem');
+  it('checkout logic keeps the Paystack inline load + verify call wired', () => {
+    const logic = read('scripts/checkout.js');
+    expect(logic).toContain('https://js.paystack.co/v1/inline.js');
+    expect(logic).toContain('PAYSTACK_VERIFY_URL');
+    expect(logic).toContain('sessionStorage.setItem');
+    expect(logic).toContain('handler.openIframe()');
   });
 });
 

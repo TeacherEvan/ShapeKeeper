@@ -19,6 +19,12 @@
                 border-radius:8px; font-family:monospace; font-size:0.9rem; word-break:break-all; display:none; }
  .key-display.show { display:block; }
 </style>
+<!-- Order matters: config.js sets the window globals, scripts/checkout.js reads
+     them. Both are external scripts because the strict site CSP (script-src
+     'self', no 'unsafe-inline'/'unsafe-eval') BLOCKS any inline <script> block
+     on this page — which previously left the pay button with no handler at all. -->
+<script src="config.js"></script>
+<script src="scripts/checkout.js" defer></script>
 </head>
 <body>
 <main class="card">
@@ -28,142 +34,5 @@
  <p id="msg" role="status"></p>
  <div id="keyDisplay" class="key-display" role="status" aria-live="polite"></div>
 </main>
-<script src="config.js"></script>
-<script>
-// Config is loaded as a normal external script ABOVE so window globals
-// (PAYSTACK_PUBLIC_KEY, PAYSTACK_VERIFY_URL, PAYSTACK_AMOUNT_KOBO) exist
-// before this code runs. Fetching remote text and running it through a
-// Function constructor would be blocked by the site CSP (script-src has no
-// 'unsafe-eval') and silently left the payment button disabled forever.
-// External script = CSP 'self' = allowed.
-
-function initPaystack() {
-  const msg = document.getElementById('msg');
-  const btn = document.getElementById('pay');
-  const keyDisplay = document.getElementById('keyDisplay');
-
-  const publicKey = window.PAYSTACK_PUBLIC_KEY || '';
-  const verifyUrl = window.PAYSTACK_VERIFY_URL || '';
-  const amountKobo = window.PAYSTACK_AMOUNT_KOBO || 1800;
-
-  if (!publicKey) {
-    msg.textContent = 'Payments are not configured yet. Please check back later.';
-    btn.disabled = true;
-    btn.textContent = 'Store not ready';
-    return;
-  }
-
-  // Load Paystack inline script
-  if (!window.PaystackPop) {
-    msg.textContent = 'Loading payment gateway…';
-    try {
-      await new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = 'https://js.paystack.co/v1/inline.js';
-        script.onload = resolve;
-        script.onerror = () => reject(new Error('Failed to load Paystack'));
-        document.head.appendChild(script);
-      });
-    } catch (e) {
-      msg.textContent = 'Could not load payment gateway. Check your connection.';
-      btn.disabled = true;
-      return;
-    }
-  }
-
-  btn.disabled = false;
-  btn.textContent = 'Pay R18 with Paystack';
-  msg.textContent = '';
-
-  btn.addEventListener('click', async () => {
-    btn.disabled = true;
-    msg.textContent = 'Opening payment modal…';
-    keyDisplay.classList.remove('show');
-    keyDisplay.textContent = '';
-
-    const handler = window.PaystackPop.setup({
-      key: publicKey,
-      email: '', // Optional: can be prefilled if we have user email
-      amount: amountKobo, // In kobo (1800 = R18.00)
-      currency: 'ZAR',
-      ref: 'sk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
-      metadata: {
-        product: 'shapekeeper-unlock',
-        levels: '20-100'
-      },
-      callback: async function(response) {
-        // Payment successful on client side - verify server-side
-        msg.textContent = 'Verifying payment…';
-        try {
-          const verifyRes = await fetch(verifyUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ reference: response.reference })
-          });
-          const data = await verifyRes.json();
-          if (!verifyRes.ok) throw new Error(data.reason || 'Verification failed');
-
-          if (data.ok && data.key) {
-            // Success! Display the licence key
-            keyDisplay.textContent = 'Your licence key: ' + data.key;
-            keyDisplay.classList.add('show');
-            msg.textContent = 'Payment verified! Copy the key above and paste it in the game unlock gate.';
-            // Store in sessionStorage for the game to pick up
-            sessionStorage.setItem('paystack_licence_key', data.key);
-            sessionStorage.setItem('paystack_licence_reference', response.reference);
-          } else {
-            throw new Error(data.reason || 'Payment could not be verified');
-          }
-        } catch (err) {
-          msg.textContent = err.message || 'Verification failed. Please contact support with your reference: ' + response.reference;
-          keyDisplay.classList.remove('show');
-        } finally {
-          btn.disabled = false;
-          btn.textContent = 'Pay R18 with Paystack';
-        }
-      },
-      onClose: function() {
-        msg.textContent = 'Payment window closed. No charge was made.';
-        btn.disabled = false;
-        btn.textContent = 'Pay R18 with Paystack';
-      }
-    });
-    handler.openIframe();
-  });
-
-  // On return from Paystack (if redirect flow is used), check for reference in URL
-  const urlParams = new URLSearchParams(window.location.search);
-  const reference = urlParams.get('reference') || urlParams.get('trxref');
-  if (reference && verifyUrl) {
-    msg.textContent = 'Checking payment…';
-    try {
-      const verifyRes = await fetch(verifyUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference })
-      });
-      const data = await verifyRes.json();
-      if (data.ok && data.key) {
-        keyDisplay.textContent = 'Your licence key: ' + data.key;
-        keyDisplay.classList.add('show');
-        msg.textContent = 'Payment verified! Copy the key above and paste it in the game unlock gate.';
-        sessionStorage.setItem('paystack_licence_key', data.key);
-        sessionStorage.setItem('paystack_licence_reference', reference);
-      } else {
-        msg.textContent = 'Payment not confirmed yet. It can take a few seconds. Reference: ' + reference;
-      }
-    } catch (err) {
-      msg.textContent = 'Could not check status yet. Reference: ' + reference;
-    }
-  }
-}
-
-// Initialize when DOM is ready
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initPaystack);
-} else {
-  initPaystack();
-}
-</script>
 </body>
 </html>
