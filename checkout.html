@@ -30,6 +30,12 @@
 <main class="card">
  <h1>Unlock all 100 levels</h1>
  <p>One payment of <strong>R18</strong> permanently unlocks levels 20–100. No subscription, no perks, no advantage over other players.</p>
+ <label for="email" style="display:block; margin:14px 0 10px; font-size:.9rem; color:#b9c3d6;">
+     Email for your receipt
+     <input id="email" type="email" required autocomplete="email" placeholder="you@example.com"
+            style="width:100%; margin-top:6px; padding:12px; border-radius:10px; border:1px solid rgba(255,209,102,.35);
+                   background:#081025; color:#f8f4ea; font-size:1rem; box-sizing:border-box;">
+ </label>
  <button id="pay" type="button">Pay R18 with Paystack</button>
  <p id="msg" role="status"></p>
  <div id="keyDisplay" class="key-display" role="status" aria-live="polite"></div>

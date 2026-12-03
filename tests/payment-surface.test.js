@@ -40,6 +40,13 @@ describe('checkout.html loads config CSP-safely (P1: inline scripts are eval-blo
     expect(logic).toContain('handler.openIframe()');
   });
 
+  it('requires a valid buyer email before opening the modal (paystack rejects empty)', () => {
+    const logic = read('scripts/checkout.js');
+    expect(logic).toContain('EMAIL_RE');
+    expect(logic).toContain('buyerEmail');
+    expect(logic).toMatch(/email:\s*email/);
+  });
+
   it('never hands Paystack an async callback (inline.js rejects AsyncFunction)', () => {
     const logic = read('scripts/checkout.js');
     expect(logic).not.toMatch(/callback:\s*async/);

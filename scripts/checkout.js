@@ -18,6 +18,14 @@ function initPaystack() {
   const publicKey = window.PAYSTACK_PUBLIC_KEY || '';
   const verifyUrl = window.PAYSTACK_VERIFY_URL || '';
   const amountKobo = window.PAYSTACK_AMOUNT_KOBO || 1800;
+  const emailInput = document.getElementById('email');
+
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  function buyerEmail() {
+    const value = emailInput ? emailInput.value.trim() : '';
+    return EMAIL_RE.test(value) ? value : '';
+  }
 
   if (!publicKey) {
     msg.textContent = 'Payments are not configured yet. Please check back later.';
@@ -40,6 +48,12 @@ function initPaystack() {
     if (btn.dataset.wired === 'true') return;
     btn.dataset.wired = 'true';
     btn.addEventListener('click', async () => {
+      const email = buyerEmail();
+      if (!email) {
+        msg.textContent = 'Enter the email for your receipt first — Paystack needs it to start the payment.';
+        if (emailInput) emailInput.focus();
+        return;
+      }
       btn.disabled = true;
       msg.textContent = 'Opening payment modal…';
       keyDisplay.classList.remove('show');
@@ -48,7 +62,7 @@ function initPaystack() {
       try {
         const handler = window.PaystackPop.setup({
           key: publicKey,
-          email: '', // Optional: Paystack collects the email inside the modal
+          email: email, // Required: Paystack cannot start a transaction without it
           amount: amountKobo, // In kobo (1800 = R18.00)
           currency: 'ZAR',
           ref: 'sk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
