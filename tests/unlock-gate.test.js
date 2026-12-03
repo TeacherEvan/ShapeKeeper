@@ -23,8 +23,8 @@ describe('UnlockGate licence validation', () => {
         expect(isPaywallEnabled()).toBe(true);
     });
 
-    it('defaults to the seller licence endpoint', () => {
-        expect(getValidateUrl()).toBe('https://api.lemonsqueezy.com/v1/licenses/validate');
+    it('defaults to the same-origin licence endpoint (Lemon Squeezy rail excluded)', () => {
+        expect(getValidateUrl()).toBe('/api/license/validate');
     });
 
     it('accepts a key the seller reports valid', async () => {
@@ -33,7 +33,7 @@ describe('UnlockGate licence validation', () => {
 
         expect(global.fetch).toHaveBeenCalledTimes(1);
         const [url, init] = global.fetch.mock.calls[0];
-        expect(url).toBe('https://api.lemonsqueezy.com/v1/licenses/validate');
+        expect(url).toBe('/api/license/validate');
         expect(init.method).toBe('POST');
         expect(init.body).toBe('license_key=ABC-123');
     });

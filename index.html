@@ -95,6 +95,26 @@
                         </h1>
                         <p class="credit">Created by Teacher Evan</p>
 
+                        <!-- Payment shortcut: sits on the dashboard plate above the
+                             LET'S GO! button. Unlock link shows only while the
+                             Paystack paywall is live; tip link is always there. -->
+                        <div class="pay-shortcut" id="payShortcut" data-testid="pay-shortcut" hidden>
+                            <a
+                                class="pay-shortcut-btn pay-shortcut-unlock"
+                                id="payShortcutUnlock"
+                                data-testid="pay-shortcut-unlock"
+                                href="/checkout.html"
+                                hidden
+                            >💳 Unlock all levels</a>
+                            <a
+                                class="pay-shortcut-btn pay-shortcut-tip"
+                                id="payShortcutTip"
+                                data-testid="pay-shortcut-tip"
+                                href="donate.html"
+                                hidden
+                            >❤️ Tip the Keeper</a>
+                        </div>
+
                         <div class="menu-options">
                             <button
                                 id="levelsMenuBtn"

@@ -20,7 +20,10 @@
 import { FREE_LEVELS, LevelsProgress, MAX_LEVEL } from './LevelsProgress.js';
 
 export const LICENSE_STORAGE_KEY = 'shapekeeper_license.v1';
-export const DEFAULT_VALIDATE_URL = 'https://api.lemonsqueezy.com/v1/licenses/validate';
+// Same-origin licence service. The Lemon Squeezy rail was excluded
+// (refused 2026-10-29, sunset 2026-11-16) — never default to it again.
+export const DEFAULT_VALIDATE_URL = '/api/license/validate';
+export const SESSION_LICENSE_KEY = 'paystack_licence_key';
 
 let dialog = null;
 let statusEl = null;
@@ -246,4 +249,38 @@ export async function revalidateStoredLicense() {
     if (result.reason.startsWith('Could not reach')) return { checked: false };
     LevelsProgress.setEntitled(false);
     return { checked: true, valid: false };
+}
+
+/**
+ * Adopt a licence the checkout page left in sessionStorage. After paying, the
+ * buyer lands on checkout.html which stores `paystack_licence_key` in
+ * sessionStorage; if the game loads in the same tab the key is now verified,
+ * persisted to localStorage, and the session copy removed so a stolen
+ * sessionStorage paste cannot be replayed later. A failure keeps the session
+ * copy — the player can still paste the key into the unlock dialog.
+ */
+export async function adoptSessionLicence() {
+    if (typeof window === 'undefined' || !isPaywallEnabled()) return { adopted: false };
+    let key = '';
+    try {
+        const raw = window.sessionStorage.getItem(SESSION_LICENSE_KEY);
+        if (typeof raw === 'string' && raw.trim().length > 0) key = raw.trim();
+    } catch {
+        return { adopted: false };
+    }
+    if (!key) return { adopted: false };
+
+    const result = await validateLicenseKey(key);
+    if (result.valid) {
+        try {
+            window.sessionStorage.removeItem(SESSION_LICENSE_KEY);
+            window.sessionStorage.removeItem('paystack_licence_reference');
+        } catch {
+            /* session store already gone — nothing to clean */
+        }
+        writeStoredLicense(key);
+        LevelsProgress.setEntitled(true);
+        return { adopted: true };
+    }
+    return { adopted: false, reason: result.reason };
 }

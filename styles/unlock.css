@@ -163,3 +163,70 @@
         animation: none;
     }
 }
+
+/* ------------------------------------------------------------------ */
+/* Dashboard payment shortcut — pay/tip links on the main-menu plate   */
+/* above the LET'S GO! button. Wired by src/ui/PayShortcut.js.         */
+/* ------------------------------------------------------------------ */
+
+.pay-shortcut {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    margin: 10px auto 0;
+}
+
+.pay-shortcut[hidden] {
+    display: none !important;
+}
+
+.pay-shortcut-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 6px 14px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-decoration: none;
+    border-radius: 999px;
+    transition: transform 120ms ease, box-shadow 120ms ease, background 120ms ease;
+}
+
+.pay-shortcut-unlock {
+    color: #06101f;
+    background: linear-gradient(180deg, #ffd166, #f0b445);
+    box-shadow: 0 4px 14px rgba(255, 209, 102, 0.25);
+}
+
+.pay-shortcut-unlock:hover,
+.pay-shortcut-unlock:focus-visible {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(255, 209, 102, 0.4);
+}
+
+.pay-shortcut-tip {
+    color: var(--text-primary, #eaf2ff);
+    background: rgba(140, 200, 255, 0.12);
+    border: 1px solid rgba(140, 200, 255, 0.35);
+}
+
+.pay-shortcut-tip:hover,
+.pay-shortcut-tip:focus-visible {
+    transform: translateY(-1px);
+    background: rgba(140, 200, 255, 0.2);
+}
+
+.pay-shortcut-btn:focus-visible {
+    outline: 2px solid #9fd8ff;
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pay-shortcut-btn {
+        transition: none;
+    }
+}

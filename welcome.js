@@ -5,6 +5,8 @@
 
 import { LevelsProgress, getVisibleSpriteCount } from './src/ui/LevelsProgress.js';
 import { LiveLobbyManager, getJoinParamsFromUrl } from './src/ui/LiveLobbyManager.js';
+import { adoptSessionLicence, revalidateStoredLicense } from './src/ui/UnlockGate.js';
+import { initializePayShortcut } from './src/ui/PayShortcut.js';
 import {
     handleGameStateUpdate,
     handleRoomUpdate,
@@ -36,6 +38,23 @@ if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initializeApp);
 } else {
     initializeApp();
+}
+
+/**
+ * Payment tail work for the dashboard: show the pay/tip shortcut on the
+ * brand plate above LET'S GO!, and settle any licence that followed a
+ * payment back into this tab (checkout.html leaves it in sessionStorage).
+ * Both are fire-and-forget: a network hiccup must never delay the menu.
+ */
+function initializePaymentSurface() {
+    try {
+        initializePayShortcut();
+    } catch (error) {
+        console.warn('[welcome] pay shortcut failed:', error);
+    }
+    adoptSessionLicence()
+        .then(() => revalidateStoredLicense())
+        .catch((error) => console.warn('[welcome] licence settle failed:', error));
 }
 
 function initializeApp() {
@@ -130,6 +149,9 @@ function initializeApp() {
 
     // Initialize menu navigation
     initializeMenuNavigation();
+
+    // Show dashboard pay/tip shortcut and settle any licence from checkout
+    initializePaymentSurface();
 
     // Invite-link deep link (?join=CODE): open lobbies are joined straight
     // from the browser, but an old-style invite link still jumps directly
