@@ -376,6 +376,8 @@
 
 .controls-toggle-btn[aria-expanded='true'] {
     background: var(--accent-danger);
+    color: var(--text-inverse);
+    border-color: var(--accent-danger);
 }
 
 .controls-toggle-icon {

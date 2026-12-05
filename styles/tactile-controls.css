@@ -315,3 +315,8 @@ input[type='color']::-moz-color-swatch {
     color: var(--text-inverse);
     border-color: var(--accent-primary);
 }
+
+.controls-toggle-btn[aria-expanded='true'] {
+    color: var(--text-inverse);
+    border-color: var(--accent-danger);
+}
