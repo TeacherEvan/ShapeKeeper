@@ -3,7 +3,8 @@
 // Body: { reference: string }
 // Returns: { ok: boolean, key?: string, created?: boolean, reason?: string, rateLimit?: object }
 
-import { mintLicence, paymentMatchesOrder, checkRateLimit, EXPECTED_KOBO, EXPECTED_CURRENCY } from '../lib/license-store.js';
+import { mintLicence, paymentMatchesOrder, checkRateLimit, persistBridge, EXPECTED_KOBO, EXPECTED_CURRENCY } from '../lib/license-store.js';
+import { logger } from '../lib/logger.js';
 
 const PAYSTACK_API = 'https://api.paystack.co/transaction/verify/';
 
@@ -30,8 +31,9 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, reason: 'Method not allowed' });
   }
 
-  // Rate limiting
-  const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || 'unknown';
+  // Rate limiting (prefer Vercel x-real-ip, fall back to rightmost forwarded hop)
+  const forwarded = req.headers['x-forwarded-for']?.split(',').map((s) => s.trim()).filter(Boolean) || [];
+  const ip = req.headers['x-real-ip']?.trim() || forwarded[forwarded.length - 1] || req.socket?.remoteAddress || 'unknown';
   const rateLimit = checkRateLimit(ip, 20, 60_000); // 20 req/min
   res.setHeader('X-RateLimit-Limit', '20');
   res.setHeader('X-RateLimit-Remaining', rateLimit.remaining.toString());
@@ -53,6 +55,7 @@ export default async function handler(req, res) {
   try {
     const response = await fetch(`${PAYSTACK_API}${encodeURIComponent(reference)}`, {
       headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new Error(`Paystack ${response.status}`);
     const data = (await response.json()).data;
@@ -84,6 +87,6 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, key: minted.key, created: minted.created });
   } catch (err) {
     console.error('[paystack/verify] Error:', err.message, err.stack);
-    return res.status(502).json({ ok: false, reason: 'Could not reach Paystack. Try again.', debug: err.message });
+    return res.status(502).json({ ok: false, reason: 'Could not reach Paystack. Try again.' });
   }
 }

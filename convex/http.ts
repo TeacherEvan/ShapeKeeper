@@ -117,14 +117,6 @@ async function sha256Hex(text: string): Promise<string> {
 
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
 const LICENSE_KEY_SHAPE = /^SK-[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/;
-function makeKey(): string {
-    const random = new Uint32Array(16);
-    crypto.getRandomValues(random);
-    let raw = '';
-    for (const n of random) raw += KEY_ALPHABET[n % KEY_ALPHABET.length];
-    const groups = [raw.slice(0, 4), raw.slice(4, 8), raw.slice(8, 12), raw.slice(12, 16)];
-    return `SK-${groups.join('-')}`;
-}
 
 /** Mint once per Paystack reference; safe to call from both verify and webhook. */
 async function mintLicence(
@@ -136,29 +128,31 @@ async function mintLicence(
     if (await ctx.runQuery(internal.licences.isRefunded, { reference })) {
         return { key: '', created: false, status: 'refunded' };
     }
+    const secret = SECRET();
+    if (!secret) {
+        throw new Error('PAYSTACK_SECRET_KEY required for deterministic licence derivation');
+    }
+    const key = await deriveLicenceKey(reference, secret);
     const existing = await ctx.runQuery(internal.licences.getByReference, { reference });
     if (existing) {
         if (existing.status === 'revoked') {
             return { key: '', created: false, status: 'revoked' };
         }
-        return { key: '', created: false, status: 'active' };
+        return { key, created: false, status: 'active' };
     }
 
-    const key = makeKey();
     const keyHash = await sha256Hex(key);
-    // The mutation is the idempotency authority. Return ITS stored values, not
-    // our locally generated key: two concurrent verifies can both pass the
-    // read above, but only the first key is persisted by `issue`.
     const r = (await ctx.runMutation(internal.licences.issue, {
         keyHash,
         reference,
         amountKobo,
     })) as { refunded?: boolean; key?: string; created?: boolean; status?: 'active' | 'revoked' };
     if (r.refunded) return { key: '', created: false, status: 'refunded' as const };
+    if (r.status === 'revoked') return { key: '', created: false, status: 'revoked' as const };
     return {
-        key: r.key ?? '',
+        key,
         created: r.created ?? false,
-        status: r.status === 'revoked' ? ('revoked' as const) : ('active' as const),
+        status: 'active' as const,
     };
 }
 
@@ -409,8 +403,9 @@ async function bridgeTokenValid(request: Request): Promise<boolean> {
 }
 
 export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Promise<Response> {
-    const origin = allowedOrigin(request);
-    if (!origin) return json({ ok: false, reason: 'Origin not allowed' }, 403, null);
+    const rawOrigin = request.headers.get('origin');
+    const origin = rawOrigin ? allowedOrigin(request) : null;
+    if (rawOrigin && !origin) return json({ ok: false, reason: 'Origin not allowed' }, 403, null);
     if (request.method !== 'POST') return json({ ok: false, reason: 'Method not allowed' }, 405, origin);
     if (!(await bridgeTokenValid(request))) return json({ ok: false, reason: 'Invalid bridge token' }, 401, origin);
 
@@ -459,8 +454,9 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
 const bridgeRecordLicence = httpAction(bridgeRecordLicenceHandler);
 
 export async function bridgeRevokeLicenceHandler(ctx: any, request: Request): Promise<Response> {
-    const origin = allowedOrigin(request);
-    if (!origin) return json({ ok: false, reason: 'Origin not allowed' }, 403, null);
+    const rawOrigin = request.headers.get('origin');
+    const origin = rawOrigin ? allowedOrigin(request) : null;
+    if (rawOrigin && !origin) return json({ ok: false, reason: 'Origin not allowed' }, 403, null);
     if (request.method !== 'POST') return json({ ok: false, reason: 'Method not allowed' }, 405, origin);
     if (!(await bridgeTokenValid(request))) return json({ ok: false, reason: 'Invalid bridge token' }, 401, origin);
 

@@ -72,7 +72,7 @@ async function kvSet(key, value) {
     }
   }
   if (key.startsWith(REFUNDED_PREFIX)) {
-    memoryRefunded.add(key.replace(REFUNDED_PREFIX, ''));
+    memoryRefunded.add(key);
   } else if (key.startsWith(REF_PREFIX)) {
     memoryRefs.set(key, value);
   } else {
@@ -88,13 +88,20 @@ export async function mintLicence(reference, email, amountKobo) {
   if (existingRef) {
     const existing = await kvGet(`${KEY_PREFIX}${existingRef}`);
     if (existing?.status === 'revoked') return { key: '', created: false, status: 'revoked' };
-    return { key: existing.key, created: false, status: 'active' };
+    if (existing?.key) {
+      return { key: existing.key, created: false, status: 'active' };
+    }
   }
 
-  const newKey = await deriveLicenceKey(
-    reference,
-    process.env.PAYSTACK_SECRET_KEY ?? ''
-  ).catch(async () => (await import('./crypto.js')).makeKey());
+  const secret = process.env.PAYSTACK_SECRET_KEY ?? '';
+  let newKey;
+  if (secret) {
+    newKey = await deriveLicenceKey(reference, secret);
+  } else if (process.env.VERCEL_ENV === 'production') {
+    throw new Error('PAYSTACK_SECRET_KEY is required in production for deterministic licence derivation');
+  } else {
+    newKey = (await import('./crypto.js')).makeKey();
+  }
   const kHash = await keyHash(newKey);
   const licence = {
     key: newKey,
@@ -224,9 +231,19 @@ export async function isRefunded(reference) {
 const rateLimitMap = new Map();
 const RATE_WINDOW_MS = 60_000; // 1 minute
 const RATE_MAX = 30; // 30 requests/min per IP
+const MAX_RATE_LIMIT_ENTRIES = 5000;
 
 export function checkRateLimit(ip, max = RATE_MAX, windowMs = RATE_WINDOW_MS) {
   const now = Date.now();
+  if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+    for (const [k, v] of rateLimitMap) {
+      if (now - v.windowStart > windowMs) rateLimitMap.delete(k);
+    }
+    if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+      const oldest = rateLimitMap.keys().next().value;
+      if (oldest !== undefined) rateLimitMap.delete(oldest);
+    }
+  }
   const key = `${RATE_PREFIX}${ip}`;
   const entry = rateLimitMap.get(key) || { count: 0, windowStart: now };
 

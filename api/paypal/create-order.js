@@ -13,8 +13,6 @@
 import { checkRateLimit } from '../lib/license-store.js';
 
 const PAYPAL_API = process.env.PAYPAL_API_URL || 'https://api-m.paypal.com'; // sandbox: api-m.sandbox.paypal.com
-const PAYPAL_CLIENT_ID = process.env.PAYPAL_CLIENT_ID;
-const PAYPAL_CLIENT_SECRET = process.env.PAYPAL_CLIENT_SECRET;
 
 // Tip sizes the donate page offers, hard-pinned server-side. A blocked
 // client value can never mint an arbitrary-amount order.
@@ -30,7 +28,9 @@ function normalizeTipAmount(raw) {
 }
 
 async function getAccessToken() {
-  const auth = Buffer.from(`${PAYPAL_CLIENT_ID}:${PAYPAL_CLIENT_SECRET}`).toString('base64');
+  const clientId = process.env.PAYPAL_CLIENT_ID;
+  const clientSecret = process.env.PAYPAL_CLIENT_SECRET;
+  const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
   const res = await fetch(`${PAYPAL_API}/v1/oauth2/token`, {
     method: 'POST',
     headers: {
@@ -38,6 +38,7 @@ async function getAccessToken() {
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: 'grant_type=client_credentials',
+    signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) throw new Error(`PayPal auth ${res.status}`);
   const data = await res.json();
@@ -63,13 +64,14 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   // Rate limit
-  const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || 'unknown';
+  const forwarded = req.headers['x-forwarded-for']?.split(',').map((s) => s.trim()).filter(Boolean) || [];
+  const ip = req.headers['x-real-ip']?.trim() || forwarded[forwarded.length - 1] || req.socket?.remoteAddress || 'unknown';
   const rateLimit = checkRateLimit(ip, 10, 60_000);
   res.setHeader('X-RateLimit-Limit', '10');
   res.setHeader('X-RateLimit-Remaining', rateLimit.remaining.toString());
   if (!rateLimit.allowed) return res.status(429).json({ error: 'Too many requests' });
 
-  if (!PAYPAL_CLIENT_ID || !PAYPAL_CLIENT_SECRET) {
+  if (!process.env.PAYPAL_CLIENT_ID || !process.env.PAYPAL_CLIENT_SECRET) {
     return res.status(503).json({ error: 'PayPal not configured' });
   }
 
@@ -91,6 +93,7 @@ export default async function handler(req, res) {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
+      signal: AbortSignal.timeout(10_000),
       body: JSON.stringify({
         intent: 'CAPTURE',
         purchase_units: [{
@@ -102,7 +105,7 @@ export default async function handler(req, res) {
           brand_name: 'ShapeKeeper',
           landing_page: 'NO_PREFERENCE',
           user_action: 'PAY_NOW',
-          return_url: `${origin}/donate.html?paypal=success&token={token}`,
+          return_url: `${origin}/donate.html?paypal=success`,
           cancel_url: `${origin}/donate.html?paypal=cancel`,
         },
       }),
@@ -124,6 +127,6 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     console.error('[paypal/create-order]', err);
-    return res.status(502).json({ error: 'Could not create PayPal order', debug: err.message });
+    return res.status(502).json({ error: 'Could not create PayPal order' });
   }
 }

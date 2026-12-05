@@ -6,11 +6,11 @@
 import { checkRateLimit } from '../lib/license-store.js';
 
 const PAYPAL_API = process.env.PAYPAL_API_URL || 'https://api-m.paypal.com';
-const PAYPAL_CLIENT_ID = process.env.PAYPAL_CLIENT_ID;
-const PAYPAL_CLIENT_SECRET = process.env.PAYPAL_CLIENT_SECRET;
 
 async function getAccessToken() {
-  const auth = Buffer.from(`${PAYPAL_CLIENT_ID}:${PAYPAL_CLIENT_SECRET}`).toString('base64');
+  const clientId = process.env.PAYPAL_CLIENT_ID;
+  const clientSecret = process.env.PAYPAL_CLIENT_SECRET;
+  const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
   const res = await fetch(`${PAYPAL_API}/v1/oauth2/token`, {
     method: 'POST',
     headers: {
@@ -18,6 +18,7 @@ async function getAccessToken() {
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: 'grant_type=client_credentials',
+    signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) throw new Error(`PayPal auth ${res.status}`);
   const data = await res.json();
@@ -43,29 +44,34 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   // Rate limit
-  const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || 'unknown';
+  const forwarded = req.headers['x-forwarded-for']?.split(',').map((s) => s.trim()).filter(Boolean) || [];
+  const ip = req.headers['x-real-ip']?.trim() || forwarded[forwarded.length - 1] || req.socket?.remoteAddress || 'unknown';
   const rateLimit = checkRateLimit(ip, 10, 60_000);
   res.setHeader('X-RateLimit-Limit', '10');
   res.setHeader('X-RateLimit-Remaining', rateLimit.remaining.toString());
   if (!rateLimit.allowed) return res.status(429).json({ error: 'Too many requests' });
 
-  if (!PAYPAL_CLIENT_ID || !PAYPAL_CLIENT_SECRET) {
+  if (!process.env.PAYPAL_CLIENT_ID || !process.env.PAYPAL_CLIENT_SECRET) {
     return res.status(503).json({ error: 'PayPal not configured' });
   }
 
-  const orderID = req.body?.orderID?.trim();
-  if (!orderID) return res.status(400).json({ error: 'Missing orderID' });
+  const rawOrderId = req.body?.orderID;
+  const orderID = typeof rawOrderId === 'string' ? rawOrderId.trim() : '';
+  if (!orderID || !/^[A-Z0-9]{10,32}$/i.test(orderID)) {
+    return res.status(400).json({ error: 'Invalid or missing orderID' });
+  }
 
   try {
     const accessToken = await getAccessToken();
 
-    const captureRes = await fetch(`${PAYPAL_API}/v2/checkout/orders/${orderID}/capture`, {
+    const captureRes = await fetch(`${PAYPAL_API}/v2/checkout/orders/${encodeURIComponent(orderID)}/capture`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!captureRes.ok) {
@@ -84,6 +90,6 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     console.error('[paypal/capture-order]', err);
-    return res.status(502).json({ error: 'Could not capture PayPal order', debug: err.message });
+    return res.status(502).json({ error: 'Could not capture PayPal order' });
   }
 }

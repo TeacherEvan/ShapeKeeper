@@ -137,10 +137,10 @@ export const consumeHttpRateLimit = internalMutation({
  * Run via Convex dashboard or CLI after upgrading plan: npx convex run licences.migrateKeysPublic
  * Then deploy tighten schema (Step 3) to drop the columns.
  */
-export const migrateKeysPublic = mutation({
+export const migrateKeysPublic = internalMutation({
     args: {},
     handler: async (ctx, _args) => {
-        const rows = await ctx.db.query('paystackLicences').collect();
+        const rows = await ctx.db.query('paystackLicences').take(200);
         let cleared = 0;
         for (const row of rows) {
             if (row.key !== undefined || row.email !== undefined) {
@@ -148,6 +148,6 @@ export const migrateKeysPublic = mutation({
                 cleared++;
             }
         }
-        return { cleared };
+        return { cleared, hasMore: rows.length === 200 };
     },
 });

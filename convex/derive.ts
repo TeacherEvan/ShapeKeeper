@@ -12,8 +12,12 @@
 
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 chars, no 0/O/1/I
 
-function te(s: string): Uint8Array {
-    return new TextEncoder().encode(s);
+function te(s: string): Uint8Array<ArrayBuffer> {
+    const encoded = new TextEncoder().encode(s);
+    const buf = new ArrayBuffer(encoded.byteLength);
+    const out = new Uint8Array(buf);
+    out.set(encoded);
+    return out;
 }
 
 export async function deriveLicenceKey(reference: string, secret: string): Promise<string> {

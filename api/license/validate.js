@@ -29,7 +29,8 @@ export default async function handler(req, res) {
   }
 
   // Rate limiting
-  const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || 'unknown';
+  const forwarded = req.headers['x-forwarded-for']?.split(',').map((s) => s.trim()).filter(Boolean) || [];
+  const ip = req.headers['x-real-ip']?.trim() || forwarded[forwarded.length - 1] || req.socket?.remoteAddress || 'unknown';
   const rateLimit = checkRateLimit(ip, 30, 60_000); // 30 req/min
   res.setHeader('X-RateLimit-Limit', '30');
   res.setHeader('X-RateLimit-Remaining', rateLimit.remaining.toString());

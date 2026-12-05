@@ -138,7 +138,7 @@ export default async function handler(req, res) {
                     await markRefunded(data.reference);
                     await revokeByReference(data.reference);
                     const bridge = await persistBridgeRevoke(data.reference);
-                    if (!bridge.bridged) {
+                    if (!bridge?.bridged) {
                         logger.warn('Bridge revoke failed (tombstone kept locally)', { reference: data.reference, bridge });
                     }
                     alertRefundedCharge(data.reference, { requestId });
@@ -169,7 +169,6 @@ export default async function handler(req, res) {
         return res.status(200).json({ received: true });
     } catch (err) {
         alertWebhookError(err, { requestId, event: eventType });
-        // Still return 200 to avoid Paystack retrying (we logged the error)
-        return res.status(200).json({ received: true, error: err.message });
+        return res.status(500).json({ received: false, error: 'Internal processing error' });
     }
 }

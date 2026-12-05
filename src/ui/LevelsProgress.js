@@ -107,8 +107,10 @@ export class LevelsProgress {
 
             // Grandfather any save that already reached past the free tier: a player who
             // played the 2026 donation edition must not be pushed behind a paywall.
+            // Never override an explicit revocation (`entitlementRevoked === true` or `entitled === false`).
             let entitled = parsed.entitled === true;
-            if (!entitled) {
+            const explicitlyRevoked = parsed.entitlementRevoked === true || parsed.entitled === false;
+            if (!entitled && !explicitlyRevoked) {
                 const highestCompleted = completedLevels.length ? Math.max(...completedLevels) : 0;
                 entitled = unlockedLevel > FREE_LEVELS || highestCompleted > FREE_LEVELS;
             }
@@ -122,6 +124,7 @@ export class LevelsProgress {
                     Number(parsed.spritesObtained) || 0
                 ),
                 entitled,
+                entitlementRevoked: explicitlyRevoked && !entitled,
             };
         } catch {
             return getInitialState();
@@ -228,7 +231,10 @@ export class LevelsProgress {
         const state = this.getState();
         state.entitled = Boolean(value);
         if (state.entitled) {
+            state.entitlementRevoked = false;
             state.unlockedLevel = Math.max(state.unlockedLevel, FREE_LEVELS + 1);
+        } else {
+            state.entitlementRevoked = true;
         }
         this.saveState(state);
         return state;

@@ -18,6 +18,7 @@ vi.mock('../api/lib/license-store.js', () => ({
   revokeLicence: vi.fn(async () => true),
   isRefunded: vi.fn(async () => false),
   getLicenceByKey: vi.fn(async () => null),
+  persistBridgeRevoke: vi.fn(async () => ({ bridged: false })),
 }));
 
 vi.mock('../api/lib/logger.js', () => ({

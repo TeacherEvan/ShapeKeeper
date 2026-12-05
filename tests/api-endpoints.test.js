@@ -173,6 +173,29 @@ describe('license-store', () => {
 });
 
 // API integration tests (mock fetch)
+function createMockRes() {
+  const res = {
+    statusCode: 200,
+    headers: {},
+    body: undefined,
+    setHeader(k, v) {
+      this.headers[k] = v;
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+    end() {
+      return this;
+    },
+  };
+  return res;
+}
+
 describe('api/paystack/verify', () => {
   const mockFetch = vi.fn();
   global.fetch = mockFetch;
@@ -186,29 +209,56 @@ describe('api/paystack/verify', () => {
     delete process.env.PAYSTACK_SECRET_KEY;
   });
 
-  it('returns 401 without secret', async () => {
+  it('returns 503 without secret', async () => {
     delete process.env.PAYSTACK_SECRET_KEY;
-    // Would need full handler test with mock req/res
-    expect(true).toBe(true); // placeholder
+    const { default: handler } = await import('../api/paystack/verify.js');
+    const res = createMockRes();
+    await handler({ method: 'POST', headers: {}, body: { reference: 'ref_valid_123' } }, res);
+    expect(res.statusCode).toBe(503);
+    expect(res.body.ok).toBe(false);
   });
 
   it('validates payment reference format', async () => {
-    // Would test with mock req/res
-    expect(true).toBe(true); // placeholder
+    const { default: handler } = await import('../api/paystack/verify.js');
+    const res = createMockRes();
+    await handler({ method: 'POST', headers: {}, body: { reference: '../bad' } }, res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body.ok).toBe(false);
+  });
+
+  it('verifies valid payment without throwing ReferenceError on persistBridge/logger', async () => {
+    kv.get.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: { status: 'success', amount: 1800, currency: 'ZAR', customer: { email: 'a@b.com' } },
+      }),
+    });
+    const { default: handler } = await import('../api/paystack/verify.js');
+    const res = createMockRes();
+    await handler({ method: 'POST', headers: {}, body: { reference: 'ref_verify_ok_1' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.key).toMatch(LICENSE_KEY_SHAPE);
   });
 });
 
 describe('api/license/validate', () => {
-  it('validates key format', async () => {
-    // Would test with mock req/res
-    expect(true).toBe(true); // placeholder
+  it('rejects invalid key format with 400', async () => {
+    const { default: handler } = await import('../api/license/validate.js');
+    const res = createMockRes();
+    await handler({ method: 'POST', headers: { 'content-type': 'application/json' }, body: { license_key: 'bad' } }, res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body.valid).toBe(false);
   });
 });
 
 describe('api/paypal/create-order', () => {
-  it('requires PayPal credentials', async () => {
-    // Would test with mock req/res
-    expect(true).toBe(true); // placeholder
+  it('returns 503 when PayPal credentials are missing', async () => {
+    const { default: handler } = await import('../api/paypal/create-order.js');
+    const res = createMockRes();
+    await handler({ method: 'POST', headers: {}, body: { amount_usd: '3.00' } }, res);
+    expect(res.statusCode).toBe(503);
   });
 });
 describe('revokeByReference (webhook refund path)', () => {

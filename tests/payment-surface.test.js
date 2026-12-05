@@ -105,8 +105,9 @@ describe('PayPal tip contract (server matches scripts/donation-paypal.js)', () =
     expect(createOrder).toContain("ALLOWED_TIP_AMOUNTS");
   });
 
-  it('return URL carries PayPal {token} and donate.html captures the order', () => {
-    expect(createOrder).toContain('token={token}');
+  it('return URL carries PayPal success param without {token} placeholder and donate.html captures the order', () => {
+    expect(createOrder).toContain('/donate.html?paypal=success');
+    expect(createOrder).not.toContain('token={token}');
     expect(paypalScript).toContain('/api/paypal/capture-order');
     expect(paypalScript).toContain("params.get('token')");
   });

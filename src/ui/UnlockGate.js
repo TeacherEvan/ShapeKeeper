@@ -94,18 +94,21 @@ export async function validateLicenseKey(key) {
         if (!response.ok) {
             return {
                 valid: false,
+                transient: true,
                 reason: `The licence service answered ${response.status}. Try again.`,
             };
         }
         const data = await response.json();
-        if (data && data.valid === true) return { valid: true, reason: '' };
+        if (data && data.valid === true) return { valid: true, transient: false, reason: '' };
         return {
             valid: false,
+            transient: false,
             reason: 'That key is not active. Check your receipt, or contact support.',
         };
     } catch {
         return {
             valid: false,
+            transient: true,
             reason: 'Could not reach the licence service. Check your connection.',
         };
     } finally {
@@ -246,7 +249,9 @@ export async function revalidateStoredLicense() {
         LevelsProgress.setEntitled(true);
         return { checked: true, valid: true };
     }
-    if (result.reason.startsWith('Could not reach')) return { checked: false };
+    if (result.transient || result.reason.startsWith('Could not reach')) {
+        return { checked: false };
+    }
     LevelsProgress.setEntitled(false);
     return { checked: true, valid: false };
 }
