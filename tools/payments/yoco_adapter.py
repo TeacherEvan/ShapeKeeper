@@ -65,6 +65,8 @@ def verify_webhook_signature(
         secret_bytes = base64.b64decode(secret.split("_", 1)[1], validate=True)
     except (binascii.Error, ValueError):
         return VerificationResult(False, "bad_secret")
+    if not secret_bytes:
+        return VerificationResult(False, "bad_secret")
 
     try:
         body = raw_body.decode("utf-8") if isinstance(raw_body, bytes) else str(raw_body)
@@ -77,7 +79,11 @@ def verify_webhook_signature(
 
     for part in str(signature_header).split():
         prefix, separator, supplied = part.partition(",")
-        if separator and prefix == "v1" and hmac.compare_digest(supplied, expected):
+        if (
+            separator
+            and prefix == "v1"
+            and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("ascii"))
+        ):
             return VerificationResult(True, "ok")
     return VerificationResult(False, "bad_signature")
 

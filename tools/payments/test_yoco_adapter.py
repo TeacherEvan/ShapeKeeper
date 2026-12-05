@@ -82,6 +82,13 @@ class VerifyWebhookSignatureTests(unittest.TestCase):
         result = verify_webhook_signature(headers, body, SECRET)
         self.assertTrue(result.ok, result.reason)
 
+    def test_rejects_empty_whsec_secret_and_non_ascii_signature(self):
+        body = '{"id":"evt_test_1"}'
+        headers = signed_headers(body)
+        self.assertEqual(verify_webhook_signature(headers, body, "whsec_").reason, "bad_secret")
+        headers["webhook-signature"] = "v1,café"
+        self.assertFalse(verify_webhook_signature(headers, body, SECRET).ok)
+
 
 class AuthorizePaymentTests(unittest.TestCase):
     def test_exact_amount_currency_and_success_status_are_required(self):

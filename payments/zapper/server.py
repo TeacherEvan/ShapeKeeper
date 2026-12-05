@@ -40,6 +40,10 @@ class RateLimiter:
     def allow(self, key):
         now = time.monotonic()
         with self._lock:
+            if len(self._events) > 1024:
+                stale = [k for k, q in self._events.items() if not q or now - q[-1] >= self.window]
+                for k in stale:
+                    del self._events[k]
             events = self._events.setdefault(key, deque())
             while events and now - events[0] >= self.window:
                 events.popleft()
@@ -128,7 +132,8 @@ class CheckoutHandler(BaseHTTPRequestHandler):
                     return self._json(429, {"error": "Too many checkout attempts"})
                 return self._json(201, self.service.checkout(str(payload.get("productId", ""))))
             if parsed.path == "/webhook":
-                return self._json(200, self.service.handle_webhook(payload))
+                result = self.service.handle_webhook(payload)
+                return self._json(200, {k: v for k, v in result.items() if k != "licenceKey"})
         except (PaymentError, ValueError, json.JSONDecodeError) as exc:
             return self._json(400, {"error": str(exc)})
         return self._json(404, {"error": "Not found"})

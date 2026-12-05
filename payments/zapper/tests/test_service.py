@@ -66,13 +66,16 @@ class FakeFailingClient:
 
 class CheckoutTests(unittest.TestCase):
     def test_rejects_unknown_product(self):
-        service = PaymentService(make_config(), FakeClient({}), OrderStore(make_config().db_path))
+        store = OrderStore(make_config().db_path)
+        self.addCleanup(store.close)
+        service = PaymentService(make_config(), FakeClient({}), store)
         with self.assertRaises(PaymentError):
             service.checkout("not-a-product")
 
     def test_gateway_failure_marks_order_failed(self):
         cfg = make_config()
         store = OrderStore(cfg.db_path)
+        self.addCleanup(store.close)
         service = PaymentService(cfg, FakeFailingClient(), store)
         with self.assertRaises(PaymentError):
             service.checkout("shapekeeper-unlock")
@@ -82,6 +85,7 @@ class CheckoutTests(unittest.TestCase):
     def test_creates_pending_order_and_returns_redirect(self):
         cfg = make_config()
         store = OrderStore(cfg.db_path)
+        self.addCleanup(store.close)
         client = FakeClient({"status": "Success", "errors": []})
         service = PaymentService(cfg, client, store)
 
@@ -100,6 +104,7 @@ class WebhookTests(unittest.TestCase):
     def setUp(self):
         self.cfg = make_config()
         self.store = OrderStore(self.cfg.db_path)
+        self.addCleanup(self.store.close)
         self.service = PaymentService(self.cfg, FakeClient({"status": "Success", "errors": []}), self.store)
         self.checkout = self.service.checkout("shapekeeper-unlock")
 
@@ -119,8 +124,17 @@ class WebhookTests(unittest.TestCase):
         payload = signed(notification(self.checkout["orderId"]))
         first = self.service.handle_webhook(payload)
         second = self.service.handle_webhook(payload)
-        self.assertEqual(first["licenceKey"], second["licenceKey"])
+        self.assertEqual(first["status"], "paid")
+        self.assertEqual(second["status"], "already-paid")
+        self.assertNotIn("licenceKey", second)
         self.assertEqual(self.store.count(), 1)
+
+    def test_failed_order_cannot_be_paid_by_late_webhook(self):
+        self.service.handle_webhook(signed(notification(self.checkout["orderId"], status="2")))
+        late = self.service.handle_webhook(signed(notification(self.checkout["orderId"], status="1")))
+        self.assertEqual(late["status"], "ignored")
+        self.assertNotIn("licenceKey", late)
+        self.assertEqual(self.store.get(self.checkout["orderId"])["status"], "failed")
 
     def test_session_id_mismatch_is_rejected(self):
         payload = notification(self.checkout["orderId"])
@@ -199,6 +213,7 @@ class StatusTests(unittest.TestCase):
     def setUp(self):
         self.cfg = make_config()
         self.store = OrderStore(self.cfg.db_path)
+        self.addCleanup(self.store.close)
         self.service = PaymentService(self.cfg, FakeClient({"status": "Success", "errors": []}), self.store)
         self.checkout = self.service.checkout("shapekeeper-unlock")
 

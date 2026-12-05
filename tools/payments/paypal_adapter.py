@@ -106,8 +106,11 @@ class UrllibTransport:
                 raw = response.read()
                 status = response.status
         except urllib.error.HTTPError as exc:
-            raw = exc.read()
-            status = exc.code
+            try:
+                raw = exc.read()
+                status = exc.code
+            finally:
+                exc.close()
 
         if not raw:
             return status, {}

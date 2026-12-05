@@ -4,7 +4,7 @@ All secrets come from the environment; no key is ever written to the repo.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 REQUIRED = (
     "ZAPPER_MERCHANT_ID",
@@ -18,15 +18,26 @@ REQUIRED = (
 class ZapperConfig:
     merchant_id: str
     site_id: str
-    api_key: str
+    api_key: str = field(repr=False)
     notification_url: str
     return_url: str
     cancel_url: str
     origin: str
-    licence_secret: str
+    licence_secret: str = field(repr=False)
     db_path: str = "zapper-orders.sqlite3"
     base_url: str = "https://gateway.zapper.com/api/v3.1"
     timeout_seconds: int = 15
+
+    def __post_init__(self):
+        for label, url in (
+            ("base_url", self.base_url),
+            ("return_url", self.return_url),
+            ("cancel_url", self.cancel_url),
+            ("origin", self.origin),
+            ("notification_url", self.notification_url),
+        ):
+            if not str(url).startswith(("https://", "http://localhost", "http://127.0.0.1")):
+                raise ValueError(f"Unsupported Zapper {label}: must use https or localhost")
 
     @classmethod
     def from_env(cls, environ=None):

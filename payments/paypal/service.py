@@ -12,6 +12,7 @@ import uuid
 
 from .config import PayPalConfig
 from .signature import verify_webhook_signature
+from payments.pricing import format_amount
 from payments.zapper.licence import derive_licence_key, hash_licence
 from payments.zapper.store import OrderStore, hash_claim
 
@@ -67,9 +68,21 @@ class PaymentService:
 
         event_type = str(event.get("event_type", ""))
         resource = event.get("resource") or {}
-        paypal_order_id = resource.get("id") if isinstance(resource, dict) else None
+        if not isinstance(resource, dict):
+            return {"status": "ignored", "reason": "bad-resource"}
 
-        order = self._order_for_paypal_id(paypal_order_id) if paypal_order_id else None
+        custom_id = resource.get("custom_id")
+        related_order_id = ((resource.get("supplementary_data") or {}).get("related_ids") or {}).get("order_id")
+        capture_or_order_id = resource.get("id")
+
+        order = None
+        if custom_id:
+            order = self.store.get(str(custom_id))
+        if not order and related_order_id:
+            order = self._order_for_paypal_id(related_order_id)
+        if not order and capture_or_order_id:
+            order = self._order_for_paypal_id(capture_or_order_id)
+
         if not order:
             # Unrelated event (e.g. a capture on an order we did not create).
             # Acknowledge, never issue a key.
@@ -78,13 +91,24 @@ class PaymentService:
         # Only a completed capture proves money moved. Approval is not payment:
         # capture can still fail (INSTRUMENT_DECLINED) or sit PENDING (eCheck/review).
         if event_type == "PAYMENT.CAPTURE.COMPLETED":
-            capture_status = str(resource.get("status", "COMPLETED")).upper()
+            capture_status = str(resource.get("status") or "").upper()
             if capture_status != "COMPLETED":
                 return {"orderId": order["order_id"], "status": "ignored", "reason": "capture-pending"}
+
+            amount = resource.get("amount")
+            expected_value = format_amount(self.config.currency, order["amount_cents"])
+            if (
+                not isinstance(amount, dict)
+                or str(amount.get("value")) != expected_value
+                or str(amount.get("currency_code") or "").upper() != self.config.currency.upper()
+            ):
+                raise PaymentError("Capture amount or currency mismatch")
+
             if order["status"] == "paid":
                 return {"orderId": order["order_id"], "status": "already-paid"}
             key = derive_licence_key(self.config.licence_secret, order["order_id"])
-            changed = self.store.mark_paid(order["order_id"], str(paypal_order_id), hash_licence(key))
+            capture_id = str(capture_or_order_id or "")
+            changed = self.store.mark_paid(order["order_id"], capture_id, hash_licence(key))
             if not changed:
                 return {"orderId": order["order_id"], "status": "already-paid"}
             return {"orderId": order["order_id"], "status": "paid", "licenceKey": key}
@@ -92,10 +116,9 @@ class PaymentService:
         return {"orderId": order["order_id"], "status": "ignored", "reason": "event-type"}
 
     def _order_for_paypal_id(self, paypal_order_id):
-        for row in self.store.all_orders():
-            if str(row.get("session_id", "")) == str(paypal_order_id):
-                return row
-        return None
+        if not paypal_order_id:
+            return None
+        return self.store.get_by_session_id(str(paypal_order_id))
 
     def order_status(self, order_id, claim_token):
         order = self.store.get(order_id) if isinstance(order_id, str) else None

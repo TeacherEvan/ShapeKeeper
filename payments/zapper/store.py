@@ -41,6 +41,9 @@ class OrderStore:
             )
             """
         )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_orders_session_id ON orders(session_id)"
+        )
         self._conn.commit()
 
     def create(self, order_id, product_id, amount_cents, claim_hash, session_id=""):
@@ -50,11 +53,23 @@ class OrderStore:
                 "VALUES (?, ?, ?, ?, ?, 'pending', ?)",
                 (order_id, product_id, int(amount_cents), session_id, claim_hash, _utc_now()),
             )
-            self._conn.commit()
+            self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_orders_session_id ON orders(session_id)"
+        )
+        self._conn.commit()
 
     def get(self, order_id):
         with self._lock:
             row = self._conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            return dict(row) if row else None
+
+    def get_by_session_id(self, session_id):
+        if not session_id:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM orders WHERE session_id = ? LIMIT 1", (str(session_id),)
+            ).fetchone()
             return dict(row) if row else None
 
     def count(self):
@@ -100,3 +115,9 @@ class OrderStore:
     def close(self):
         with self._lock:
             self._conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()

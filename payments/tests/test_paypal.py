@@ -188,11 +188,18 @@ class StubClient:
         return self.verified
 
 
-def approved_event(paypal_order_id="PAYPAL-x", capture_status="COMPLETED"):
+def approved_event(paypal_order_id="PAYPAL-x", capture_status="COMPLETED", amount="1.00", currency="USD", extra=None):
+    resource = {
+        "id": paypal_order_id,
+        "status": capture_status,
+        "amount": {"currency_code": currency, "value": amount},
+    }
+    if extra:
+        resource.update(extra)
     return {
         "id": "WH-1",
         "event_type": "PAYMENT.CAPTURE.COMPLETED",
-        "resource": {"id": paypal_order_id, "status": capture_status},
+        "resource": resource,
     }
 
 
@@ -201,6 +208,7 @@ class ServiceTests(unittest.TestCase):
         client = client or StubClient()
         config = make_config()
         store = OrderStore(config.db_path)
+        self.addCleanup(store.close)
         return PaymentService(config, client, store), store
 
     def test_checkout_reserves_order_and_returns_redirect(self):
@@ -265,6 +273,74 @@ class ServiceTests(unittest.TestCase):
             service.order_status(checkout["orderId"], checkout["claimToken"])["status"],
             "pending",
         )
+
+    def test_webhook_rejects_wrong_amount_or_currency(self):
+        service, _ = self.make_service()
+        checkout = service.checkout("shapekeeper-unlock")
+        with self.assertRaises(PaymentError):
+            service.handle_webhook(WEBHOOK_HEADERS, approved_event(checkout["paypalOrderId"], amount="0.50"))
+        with self.assertRaises(PaymentError):
+            service.handle_webhook(WEBHOOK_HEADERS, approved_event(checkout["paypalOrderId"], currency="EUR"))
+
+    def test_webhook_rejects_missing_capture_status(self):
+        service, _ = self.make_service()
+        checkout = service.checkout("shapekeeper-unlock")
+        ev = approved_event(checkout["paypalOrderId"])
+        del ev["resource"]["status"]
+        result = service.handle_webhook(WEBHOOK_HEADERS, ev)
+        self.assertEqual(result["status"], "ignored")
+        self.assertEqual(result["reason"], "capture-pending")
+
+    def test_webhook_correlates_via_supplementary_order_id(self):
+        service, _ = self.make_service()
+        checkout = service.checkout("shapekeeper-unlock")
+        ev = approved_event(
+            "CAP-999",
+            extra={"supplementary_data": {"related_ids": {"order_id": checkout["paypalOrderId"]}}},
+        )
+        result = service.handle_webhook(WEBHOOK_HEADERS, ev)
+        self.assertEqual(result["status"], "paid")
+
+    def test_config_rejects_invalid_mode_and_redacts_secrets(self):
+        cfg = make_config()
+        self.assertNotIn("secret", repr(cfg))
+        self.assertNotIn("test-licence-secret", repr(cfg))
+        with self.assertRaises(ValueError):
+            PayPalConfig(
+                client_id="c",
+                client_secret="s",
+                webhook_id="w",
+                licence_secret="l",
+                mode="prod",
+            )
+
+    def test_default_transport_preserves_form_encoded_str_body(self):
+        from unittest.mock import patch
+        from payments.paypal.client import default_transport
+
+        seen = {}
+
+        class FakeResp:
+            status = 200
+
+            def read(self):
+                return b'{"ok":true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=0):
+            seen["data"] = req.data
+            return FakeResp()
+
+        with patch("urllib.request.urlopen", fake_urlopen):
+            status, body = default_transport("POST", "https://api-m.sandbox.paypal.com/v1/oauth2/token", {}, "grant_type=client_credentials", 5)
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"ok": True})
+        self.assertEqual(seen["data"], b"grant_type=client_credentials")
 
 
 if __name__ == "__main__":

@@ -72,6 +72,10 @@ class SignatureValidationTests(unittest.TestCase):
         ).hexdigest()
         self.assertTrue(signature_is_valid(API_KEY, payload, expected))
 
+    def test_rejects_empty_api_key_and_non_ascii_signature(self):
+        self.assertFalse(signature_is_valid("", PAYLOAD, EXPECTED))
+        self.assertFalse(signature_is_valid(API_KEY, PAYLOAD, "deadbeefé"))
+
 
 if __name__ == "__main__":
     unittest.main()

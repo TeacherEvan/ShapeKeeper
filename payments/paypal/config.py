@@ -8,7 +8,7 @@ is display-only, derived from PAYPAL_DISPLAY_RATE - never sent to PayPal.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from payments.pricing import BASE_CURRENCY, BASE_PRICE_CENTS, display_price
@@ -37,9 +37,9 @@ SUPPORTED_CURRENCIES = frozenset(
 @dataclass(frozen=True)
 class PayPalConfig:
     client_id: str
-    client_secret: str
+    client_secret: str = field(repr=False)
     webhook_id: str
-    licence_secret: str
+    licence_secret: str = field(repr=False)
     return_url: str = "https://shape-keeper.vercel.app/"
     cancel_url: str = "https://shape-keeper.vercel.app/donate.html"
     db_path: str = "paypal-orders.sqlite3"
@@ -51,6 +51,11 @@ class PayPalConfig:
     display_rate: Decimal = Decimal("1")
 
     def __post_init__(self):
+        if str(self.mode).lower() not in ("sandbox", "live"):
+            raise ValueError(f"Unsupported PayPal mode: {self.mode}")
+        for label, url in (("return_url", self.return_url), ("cancel_url", self.cancel_url)):
+            if not str(url).startswith(("https://", "http://localhost", "http://127.0.0.1")):
+                raise ValueError(f"Unsupported PayPal {label}: must use https or localhost")
         if str(self.currency).upper() not in SUPPORTED_CURRENCIES:
             raise ValueError(
                 f"Unsupported PayPal settlement currency: {self.currency}. "

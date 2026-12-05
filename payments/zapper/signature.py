@@ -41,7 +41,9 @@ def compute_signature(api_key: str, notification: dict) -> str:
 
 def signature_is_valid(api_key: str, notification: dict, signature: object) -> bool:
     """Constant-time validation; tolerate Zapper's case-insensitive comparison."""
+    if not isinstance(api_key, str) or not api_key:
+        return False
     if not isinstance(signature, str) or not signature:
         return False
     expected = compute_signature(api_key, notification)
-    return hmac.compare_digest(expected.lower(), signature.lower())
+    return hmac.compare_digest(expected.lower().encode("ascii"), signature.lower().encode("utf-8"))

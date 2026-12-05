@@ -87,7 +87,10 @@ class HttpFlowTests(unittest.TestCase):
             self.assertEqual(status, 201)
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
-        self.assertEqual(ctx.exception.code, 429)
+        try:
+            self.assertEqual(ctx.exception.code, 429)
+        finally:
+            ctx.exception.close()
 
     def test_full_checkout_webhook_licence_flow(self):
         status, checkout = request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
@@ -114,14 +117,15 @@ class HttpFlowTests(unittest.TestCase):
         notification["signature"] = compute_signature("site-key", notification)
         status, result = request(self.base, "/webhook", notification)
         self.assertEqual(status, 200)
-        self.assertTrue(result["licenceKey"].startswith("SK-"))
+        self.assertEqual(result["status"], "paid")
+        self.assertNotIn("licenceKey", result)
 
         _, paid = request(
             self.base,
             f"/api/order?id={checkout['orderId']}&claim={checkout['claimToken']}",
         )
         self.assertEqual(paid["status"], "paid")
-        self.assertEqual(paid["licenceKey"], result["licenceKey"])
+        self.assertTrue(paid["licenceKey"].startswith("SK-"))
 
     def test_documented_string_payment_status_pays_over_http(self):
         _, checkout = request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
@@ -139,7 +143,7 @@ class HttpFlowTests(unittest.TestCase):
         status, result = request(self.base, "/webhook", notification)
         self.assertEqual(status, 200)
         self.assertEqual(result["status"], "paid")
-        self.assertTrue(result["licenceKey"].startswith("SK-"))
+        self.assertNotIn("licenceKey", result)
 
     def test_bad_webhook_signature_returns_400(self):
         _, checkout = request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
@@ -152,7 +156,10 @@ class HttpFlowTests(unittest.TestCase):
         }
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             request(self.base, "/webhook", notification)
-        self.assertEqual(ctx.exception.code, 400)
+        try:
+            self.assertEqual(ctx.exception.code, 400)
+        finally:
+            ctx.exception.close()
 
 
 if __name__ == "__main__":

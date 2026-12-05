@@ -85,7 +85,7 @@ class PaymentService:
 
         if str(notification.get("currencyISOCode", "")) != "ZAR":
             raise PaymentError("Unexpected currency")
-        if str(notification.get("sessionId", "")) != str(order.get("session_id", "")):
+        if not order.get("session_id") or str(notification.get("sessionId", "")) != str(order.get("session_id", "")):
             raise PaymentError("sessionId does not match order")
         if str(notification.get("amount")) != str(order["amount_cents"]):
             raise PaymentError("Amount does not match order")
@@ -96,8 +96,18 @@ class PaymentService:
         # The docs' table names 1/2, while their example bodies use the strings
         # "Success"/"Failed". Both are valid wire representations.
         if status in {"1", "success"}:
+            if order["status"] == "paid":
+                return {"orderId": order_id, "status": "already-paid"}
+            if order["status"] != "pending":
+                return {
+                    "orderId": order_id,
+                    "status": "ignored",
+                    "reason": f"terminal-{order['status']}",
+                }
             key = derive_licence_key(self.config.licence_secret, order_id)
-            self.store.mark_paid(order_id, payment_reference, hash_licence(key))
+            changed = self.store.mark_paid(order_id, payment_reference, hash_licence(key))
+            if not changed:
+                return {"orderId": order_id, "status": "already-paid"}
             return {
                 "orderId": order_id,
                 "status": "paid",

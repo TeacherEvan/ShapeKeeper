@@ -9,6 +9,7 @@ trusted.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -67,7 +68,8 @@ class SQLiteDonationStore:
     """Persistent expectation + idempotency store for hosted donation webhooks."""
 
     def __init__(self, path: str | Path) -> None:
-        self._conn = sqlite3.connect(str(path))
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS donation_expectations (
@@ -79,45 +81,67 @@ class SQLiteDonationStore:
             )
             """
         )
+        self._conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_donations_settled_event_id "
+            "ON donation_expectations(settled_event_id) WHERE settled_event_id IS NOT NULL"
+        )
         self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def __enter__(self) -> "SQLiteDonationStore":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
 
     def put(self, reference_id: str, price: Price) -> None:
-        row = self._conn.execute(
-            "SELECT amount, currency_code FROM donation_expectations WHERE reference_id = ?",
-            (reference_id,),
-        ).fetchone()
-        if row is not None:
-            if (row[0], row[1]) != (price.amount, price.currency_code):
-                raise DonationError("reference_conflict")
-            return
-        self._conn.execute(
-            "INSERT INTO donation_expectations (reference_id, amount, currency_code) VALUES (?, ?, ?)",
-            (reference_id, price.amount, price.currency_code),
-        )
-        self._conn.commit()
+        with self._lock:
+            try:
+                self._conn.execute(
+                    "INSERT INTO donation_expectations (reference_id, amount, currency_code) VALUES (?, ?, ?)",
+                    (reference_id, price.amount, price.currency_code),
+                )
+                self._conn.commit()
+            except sqlite3.IntegrityError:
+                row = self._conn.execute(
+                    "SELECT amount, currency_code FROM donation_expectations WHERE reference_id = ?",
+                    (reference_id,),
+                ).fetchone()
+                if row is not None and (row[0], row[1]) != (price.amount, price.currency_code):
+                    raise DonationError("reference_conflict") from None
 
     def get(self, reference_id: str) -> Price | None:
-        row = self._conn.execute(
-            "SELECT amount, currency_code FROM donation_expectations WHERE reference_id = ?",
-            (reference_id,),
-        ).fetchone()
-        return None if row is None else Price(row[0], row[1])
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT amount, currency_code FROM donation_expectations WHERE reference_id = ?",
+                (reference_id,),
+            ).fetchone()
+            return None if row is None else Price(row[0], row[1])
 
     def is_event_seen(self, event_id: str) -> bool:
-        row = self._conn.execute(
-            "SELECT 1 FROM donation_expectations WHERE settled_event_id = ? LIMIT 1",
-            (event_id,),
-        ).fetchone()
-        return row is not None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM donation_expectations WHERE settled_event_id = ? LIMIT 1",
+                (event_id,),
+            ).fetchone()
+            return row is not None
 
     def mark_settled(self, reference_id: str, event_id: str) -> bool:
-        cur = self._conn.execute(
-            "UPDATE donation_expectations SET settled_event_id = ? "
-            "WHERE reference_id = ? AND settled_event_id IS NULL",
-            (event_id, reference_id),
-        )
-        self._conn.commit()
-        return cur.rowcount > 0
+        with self._lock:
+            try:
+                cur = self._conn.execute(
+                    "UPDATE donation_expectations SET settled_event_id = ? "
+                    "WHERE reference_id = ? AND settled_event_id IS NULL",
+                    (event_id, reference_id),
+                )
+                self._conn.commit()
+                return cur.rowcount > 0
+            except sqlite3.IntegrityError:
+                self._conn.rollback()
+                return False
 
 
 def create_donation_order(
@@ -150,6 +174,7 @@ def create_donation_order(
     except PricingError as exc:
         raise DonationError(str(exc)) from exc
 
+    store.put(reference, rail_price)
     payload = client.post_json(
         "/v2/checkout/orders",
         {
@@ -175,7 +200,6 @@ def create_donation_order(
     if not payload.get("id") or not approve:
         raise DonationError("incomplete_order_response")
 
-    store.put(reference, rail_price)
     return {
         "id": str(payload["id"]),
         "approve_url": str(approve),

@@ -161,12 +161,14 @@ class TestSQLiteStore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "donations.sqlite"
             store = SQLiteDonationStore(path)
+            self.addCleanup(store.close)
             store.put("donor-1", Price("5.00", "USD"))
             self.assertEqual(store.get("donor-1"), Price("5.00", "USD"))
             self.assertTrue(store.mark_settled("donor-1", "EVENT-1"))
             self.assertFalse(store.mark_settled("donor-1", "EVENT-2"))
             self.assertTrue(store.is_event_seen("EVENT-1"))
             reopened = SQLiteDonationStore(path)
+            self.addCleanup(reopened.close)
             self.assertEqual(reopened.get("donor-1"), Price("5.00", "USD"))
             self.assertTrue(reopened.is_event_seen("EVENT-1"))
 

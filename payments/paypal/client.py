@@ -6,6 +6,7 @@ No credential value is logged, stored in the repo, or sent anywhere but api-m.pa
 
 import base64
 import json
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -22,7 +23,16 @@ class PayPalError(RuntimeError):
 
 
 def default_transport(method, url, headers, body, timeout):
-    data = json.dumps(body).encode("utf-8") if body is not None else None
+    if not str(url).startswith("https://"):
+        raise PayPalError("PayPal URL must use HTTPS")
+    if body is None:
+        data = None
+    elif isinstance(body, bytes):
+        data = body
+    elif isinstance(body, str):
+        data = body.encode("utf-8")
+    else:
+        data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.status, json.loads(response.read().decode("utf-8"))
@@ -34,12 +44,16 @@ class PayPalClient:
         self.transport = transport
         self._token = None
         self._token_expires_at = 0.0
+        self._token_lock = threading.Lock()
 
     def _call(self, method, url, headers, body):
         try:
             status, response = self.transport(method, url, headers, body, self.config.timeout_seconds)
         except urllib.error.HTTPError as exc:
-            raise PayPalError(f"PayPal request failed with HTTP {exc.code}") from exc
+            try:
+                raise PayPalError(f"PayPal request failed with HTTP {exc.code}") from exc
+            finally:
+                exc.close()
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
             raise PayPalError(f"PayPal request failed: {exc}") from exc
         if status < 200 or status >= 300:
@@ -50,28 +64,29 @@ class PayPalClient:
 
     def access_token(self):
         # Refresh 300s before expiry (skill: never let a 401 spike at the boundary).
-        if self._token and time.monotonic() < self._token_expires_at:
-            return self._token
-        basic = base64.b64encode(
-            f"{self.config.client_id}:{self.config.client_secret}".encode("utf-8")
-        ).decode("ascii")
-        body = urllib.parse.urlencode({"grant_type": "client_credentials"})
-        response = self._call(
-            "POST",
-            f"{self.config.base_url}/v1/oauth2/token",
-            {
-                "Authorization": f"Basic {basic}",
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-            body,
-        )
-        token = response.get("access_token")
-        if not token:
-            raise PayPalError("PayPal token response has no access_token")
-        expires_in = int(response.get("expires_in", 0))
-        self._token = token
-        self._token_expires_at = time.monotonic() + max(0, expires_in - 300)
-        return token
+        with self._token_lock:
+            if self._token and time.monotonic() < self._token_expires_at:
+                return self._token
+            basic = base64.b64encode(
+                f"{self.config.client_id}:{self.config.client_secret}".encode("utf-8")
+            ).decode("ascii")
+            body = urllib.parse.urlencode({"grant_type": "client_credentials"})
+            response = self._call(
+                "POST",
+                f"{self.config.base_url}/v1/oauth2/token",
+                {
+                    "Authorization": f"Basic {basic}",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                body,
+            )
+            token = response.get("access_token")
+            if not token:
+                raise PayPalError("PayPal token response has no access_token")
+            expires_in = max(0, int(response.get("expires_in", 0) or 0))
+            self._token = token
+            self._token_expires_at = time.monotonic() + max(0, expires_in - 300)
+            return token
 
     def _auth_headers(self):
         return {
