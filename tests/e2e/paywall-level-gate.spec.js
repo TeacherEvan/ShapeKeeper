@@ -50,11 +50,6 @@ test.describe('Paywall gate on level entry', () => {
     test('a draw on the last free level opens the unlock gate instead of level 20', async ({
         page,
     }) => {
-        // The gate is archived off by default; force it on to exercise the
-        // reapply path without changing the shipped configuration.
-        await page.addInitScript(() => {
-            window.PAYWALL_ENABLED = true;
-        });
         await gotoApp(page);
         await seedProgress(page);
 
@@ -82,9 +77,6 @@ test.describe('Paywall gate on level entry', () => {
     });
 
     test('an entitled player gets Next Level (20) and starts it', async ({ page }) => {
-        await page.addInitScript(() => {
-            window.PAYWALL_ENABLED = true;
-        });
         await gotoApp(page);
         await seedProgress(page, { entitled: true });
 
@@ -102,8 +94,10 @@ test.describe('Paywall gate on level entry', () => {
         await expect(page.getByTestId('unlock-gate')).toBeHidden();
     });
 
-    test('with the paywall archived off every level is enterable', async ({ page }) => {
-        // No init script: this is the shipped default while payment is pending.
+    test('with the paywall disabled every level is enterable', async ({ page }) => {
+        await page.addInitScript(() => {
+            window.PAYWALL_ENABLED = false;
+        });
         await gotoApp(page);
         await seedProgress(page);
 

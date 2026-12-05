@@ -47,8 +47,18 @@ function main() {
     const sourcePath = existsSync(TEMPLATE_PATH) ? TEMPLATE_PATH : CONFIG_PATH;
     let content = readFileSync(sourcePath, 'utf-8');
 
-    // Build-time values from env
-    const paystackPublicKey = getEnv('PAYSTACK_PUBLIC_KEY');
+    // Build-time values from env; when PAYSTACK_PUBLIC_KEY is unset locally,
+    // preserve any existing key in config.js so `npm run build` stays idempotent.
+    let existingPublicKey = '';
+    if (process.env.PAYSTACK_PUBLIC_KEY === undefined && existsSync(CONFIG_PATH)) {
+        const currentConfig = readFileSync(CONFIG_PATH, 'utf-8');
+        const match = currentConfig.match(/window\.PAYSTACK_PUBLIC_KEY\s*=\s*['"]([^'"]*)['"]/);
+        if (match) existingPublicKey = match[1];
+    }
+    const paystackPublicKey =
+        process.env.PAYSTACK_PUBLIC_KEY !== undefined
+            ? getEnv('PAYSTACK_PUBLIC_KEY')
+            : existingPublicKey;
     const parsedAmount = Number(getEnv('PAYSTACK_AMOUNT_KOBO', '1800'));
     const paystackAmountKobo =
         Number.isFinite(parsedAmount) && parsedAmount > 0 ? Math.floor(parsedAmount) : 1800;
@@ -79,8 +89,8 @@ function main() {
         `window.PAYSTACK_AMOUNT_KOBO = ${paystackAmountKobo}`
     );
 
-    // PAYWALL_ENABLED (preserve template expression unless explicitly overridden or key set)
-    if (paywallEnabledOverride !== '' || paystackPublicKey !== '') {
+    // PAYWALL_ENABLED (preserve template expression unless explicitly overridden via env)
+    if (paywallEnabledOverride !== '') {
         content = content.replace(
             /window\.PAYWALL_ENABLED\s*=\s*window\.PAYSTACK_PUBLIC_KEY\.length\s*>\s*0/,
             `window.PAYWALL_ENABLED = ${paywallEnabledFinal}`
@@ -111,8 +121,8 @@ function main() {
         `window.DONATION_URL = ${jsSingleQuoted(donationUrl)}`
     );
 
-    // UNLOCK_CHECKOUT_URL (preserve template expression unless PAYSTACK_PUBLIC_KEY is set)
-    if (paystackPublicKey !== '') {
+    // UNLOCK_CHECKOUT_URL (preserve template expression unless explicitly overridden via env key)
+    if (process.env.PAYSTACK_PUBLIC_KEY !== undefined && paystackPublicKey !== '') {
         content = content.replace(
             /window\.UNLOCK_CHECKOUT_URL\s*=\s*window\.PAYSTACK_PUBLIC_KEY\s*\?\s*['"][^'"]*['"]\s*:\s*['"]['"]/,
             `window.UNLOCK_CHECKOUT_URL = '/checkout.html'`

@@ -43,7 +43,7 @@
     // REAL KEY REQUIRED: Copy via dashboard copy icon (keys are 40 hex chars, not 24).
     // Verify with: curl -s https://api.paystack.co/balance -H "Authorization: Bearer <secret>" -H "User-Agent: Mozilla/5.0"
     if (typeof window.PAYSTACK_PUBLIC_KEY !== 'string') {
-        window.PAYSTACK_PUBLIC_KEY = ''; // Set from Paystack dashboard
+        window.PAYSTACK_PUBLIC_KEY = 'pk_live_416cf039c02a2b77a11a069768dc26fbfbecc974'; // Set from Paystack dashboard
     }
     // Enable the paywall only when a valid Paystack public key is configured.
     if (typeof window.PAYWALL_ENABLED !== 'boolean') {

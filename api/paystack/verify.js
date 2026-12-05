@@ -76,6 +76,11 @@ export default async function handler(req, res) {
             headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
             signal: AbortSignal.timeout(10_000),
         });
+        if (response.status === 400 || response.status === 404) {
+            return res
+                .status(402)
+                .json({ ok: false, reason: 'Payment reference not found or incomplete.' });
+        }
         if (!response.ok) throw new Error(`Paystack ${response.status}`);
         const data = (await response.json()).data;
 

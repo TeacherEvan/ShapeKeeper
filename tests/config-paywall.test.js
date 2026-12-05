@@ -37,4 +37,16 @@ describe('runtime config — Paystack level paywall', () => {
 
         expect(window.UNLOCK_CHECKOUT_URL).toBe('/checkout.html');
     });
+
+    it('shipped config.js enables Paystack checkout and level paywall by default', async () => {
+        delete window.PAYWALL_ENABLED;
+        delete window.PAYSTACK_PUBLIC_KEY;
+        delete window.UNLOCK_CHECKOUT_URL;
+
+        await import('../config.js');
+
+        expect(window.PAYSTACK_PUBLIC_KEY).toMatch(/^pk_live_[0-9a-f]{40}$/);
+        expect(window.PAYWALL_ENABLED).toBe(true);
+        expect(window.UNLOCK_CHECKOUT_URL).toBe('/checkout.html');
+    });
 });

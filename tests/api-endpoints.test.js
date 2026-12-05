@@ -284,6 +284,21 @@ describe('api/paystack/verify', () => {
         expect(res.body.ok).toBe(true);
         expect(res.body.key).toMatch(LICENSE_KEY_SHAPE);
     });
+
+    it('returns 402 when Paystack responds 400 or 404 for an unknown reference', async () => {
+        mockFetch.mockResolvedValueOnce({
+            ok: false,
+            status: 400,
+        });
+        const { default: handler } = await import('../api/paystack/verify.js');
+        const res = createMockRes();
+        await handler({ method: 'POST', headers: {}, body: { reference: 'sk_unknown_ref' } }, res);
+        expect(res.statusCode).toBe(402);
+        expect(res.body).toEqual({
+            ok: false,
+            reason: 'Payment reference not found or incomplete.',
+        });
+    });
 });
 
 describe('api/license/validate', () => {
