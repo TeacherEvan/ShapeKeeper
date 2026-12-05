@@ -2,9 +2,15 @@ import { areAdjacent } from '../utils.js';
 
 function getClientCoordinates(handler, event) {
     const rect = handler.canvas.getBoundingClientRect();
+    const scaleX =
+        rect.width > 0 && handler.game?.logicalWidth ? handler.game.logicalWidth / rect.width : 1;
+    const scaleY =
+        rect.height > 0 && handler.game?.logicalHeight
+            ? handler.game.logicalHeight / rect.height
+            : 1;
     return {
-        x: event.clientX - rect.left,
-        y: event.clientY - rect.top,
+        x: (event.clientX - rect.left) * scaleX,
+        y: (event.clientY - rect.top) * scaleY,
     };
 }
 
@@ -82,6 +88,14 @@ function handleCellInteraction(handler, clickedCell, x, y) {
             return true;
         } else if (typeof handler.game.effectSystem?.tapSquare === 'function') {
             void handler.game.effectSystem.tapSquare(clickedCell);
+            return true;
+        }
+    } else if (!isOpponentSquare && !handler.game.revealedMultipliers?.has(clickedCell)) {
+        if (typeof handler.game.revealMultiplier === 'function') {
+            void handler.game.revealMultiplier(clickedCell);
+            return true;
+        } else if (typeof handler.game.effectSystem?.revealMultiplier === 'function') {
+            void handler.game.effectSystem.revealMultiplier(clickedCell);
             return true;
         }
     }

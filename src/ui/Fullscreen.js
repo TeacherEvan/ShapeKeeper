@@ -9,11 +9,8 @@
 export function requestFullscreen() {
     const elem = document.documentElement;
     if (elem.requestFullscreen) {
-        elem.requestFullscreen().catch(() => {
-            // Fullscreen not supported or denied
-        });
+        Promise.resolve(elem.requestFullscreen()).catch(() => {});
     } else if (elem.webkitRequestFullscreen) {
-        // Safari
         elem.webkitRequestFullscreen();
     }
 }
@@ -22,10 +19,9 @@ export function requestFullscreen() {
  * Exit fullscreen mode
  */
 export function exitFullscreen() {
-    if (document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
-    } else if (document.webkitExitFullscreen) {
-        // Safari
+    if (document.fullscreenElement && document.exitFullscreen) {
+        Promise.resolve(document.exitFullscreen()).catch(() => {});
+    } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
         document.webkitExitFullscreen();
     }
 }

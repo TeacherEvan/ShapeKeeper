@@ -57,6 +57,7 @@ export class HomePager {
         this.container = options.container || document.getElementById('mainMenuScreen');
         this.position = 0; // -1, 0, or 1
         this.isDragging = false;
+        this.activePointerId = null;
         this.axisLocked = false;
         this.startX = 0;
         this.startY = 0;
@@ -88,6 +89,8 @@ export class HomePager {
         // Only active when mainMenuScreen is active
         if (!this.container || this.container.getAttribute('aria-hidden') === 'true') return;
         if (this.container.hidden) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (this.isDragging) return;
 
         // If pointer is clicking an interactive button/input on the home menu, don't drag
         if (
@@ -103,6 +106,7 @@ export class HomePager {
         }
 
         this.isDragging = true;
+        this.activePointerId = e.pointerId ?? null;
         this.axisLocked = false;
         this.startX = e.clientX;
         this.startY = e.clientY;
@@ -117,6 +121,9 @@ export class HomePager {
 
     handlePointerMove(e) {
         if (!this.isDragging) return;
+        if (this.activePointerId !== null && e.pointerId !== undefined && e.pointerId !== this.activePointerId) {
+            return;
+        }
 
         this.currentDx = e.clientX - this.startX;
         this.currentDy = e.clientY - this.startY;
@@ -146,7 +153,11 @@ export class HomePager {
 
     handlePointerUp(e) {
         if (!this.isDragging) return;
+        if (this.activePointerId !== null && e?.pointerId !== undefined && e.pointerId !== this.activePointerId) {
+            return;
+        }
         this.isDragging = false;
+        this.activePointerId = null;
 
         // A cancelled pointer (browser took over the gesture) must not turn a
         // half-finished drag into a page change: spring back where we were.
@@ -171,7 +182,9 @@ export class HomePager {
 
     handleKeyDown(e) {
         if (!this.container || this.container.getAttribute('aria-hidden') === 'true') return;
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
         if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        if (document.querySelector('[aria-modal="true"]:not([hidden]), dialog[open]')) return;
 
         if (e.key === 'ArrowLeft') {
             this.goTo(Math.max(-1, this.position - 1), true);

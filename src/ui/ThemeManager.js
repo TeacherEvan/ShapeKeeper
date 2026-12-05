@@ -5,18 +5,40 @@
  */
 
 const STORAGE_KEY = 'shapekeeper_theme';
-// Cosmic identity default: the "void" theme is the brand look (see
-// styles/cosmic-identity.css); 'light' is the daylight "dawn" nebula variant.
-// index.html ships data-theme="dark" so there is no flash before this runs.
 const DEFAULT_THEME = 'dark';
+const VALID_THEMES = new Set(['dark', 'light']);
 
-/**
- * Initialize theme from localStorage or default
- */
+function readStoredTheme() {
+    if (typeof localStorage === 'undefined') return DEFAULT_THEME;
+    try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        return VALID_THEMES.has(stored) ? stored : DEFAULT_THEME;
+    } catch {
+        return DEFAULT_THEME;
+    }
+}
+
+function writeStoredTheme(theme) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        localStorage.setItem(STORAGE_KEY, theme);
+    } catch {
+        // Storage may be blocked or full; keep in-memory theme attribute.
+    }
+}
+
+function updateThemeMeta(theme) {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+        meta.setAttribute('content', theme === 'light' ? '#f7f4ec' : '#0b0e14');
+    }
+}
+
 export function initializeTheme() {
-    const savedTheme = localStorage.getItem(STORAGE_KEY) || DEFAULT_THEME;
+    const savedTheme = readStoredTheme();
     document.documentElement.setAttribute('data-theme', savedTheme);
     updateThemeButton(savedTheme);
+    updateThemeMeta(savedTheme);
 }
 
 function dispatchThemeChanged(theme) {
@@ -32,8 +54,9 @@ export function toggleTheme() {
     const currentTheme = document.documentElement.getAttribute('data-theme') || DEFAULT_THEME;
     const newTheme = currentTheme === 'light' ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', newTheme);
-    localStorage.setItem(STORAGE_KEY, newTheme);
+    writeStoredTheme(newTheme);
     updateThemeButton(newTheme);
+    updateThemeMeta(newTheme);
     dispatchThemeChanged(newTheme);
 }
 

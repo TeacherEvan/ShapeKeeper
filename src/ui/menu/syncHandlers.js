@@ -209,7 +209,7 @@ export function handleAuthoritativeGameState(gameState, deps) {
     const { multiplayerStartup, STARTUP_STATES, getGame, setStartupState, showToast } = deps;
     const game = getGame();
 
-    if (!gameState || !game) {
+    if (!gameState || !game || game.isMultiplayer === false) {
         return;
     }
 

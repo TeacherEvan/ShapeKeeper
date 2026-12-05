@@ -11,6 +11,7 @@
  */
 let activeToastShowTimer = null;
 let activeToastHideTimer = null;
+let activeToastRemoveTimer = null;
 
 /** Immediately clear any visible toast notification and pending timers. */
 export function clearToast() {
@@ -22,25 +23,17 @@ export function clearToast() {
         clearTimeout(activeToastHideTimer);
         activeToastHideTimer = null;
     }
+    if (activeToastRemoveTimer) {
+        clearTimeout(activeToastRemoveTimer);
+        activeToastRemoveTimer = null;
+    }
     if (typeof document !== 'undefined') {
         document.querySelectorAll('.toast-notification').forEach((el) => el.remove());
     }
 }
 
 export function showToast(message, type = 'info', duration = 4000) {
-    if (activeToastShowTimer) {
-        clearTimeout(activeToastShowTimer);
-        activeToastShowTimer = null;
-    }
-    if (activeToastHideTimer) {
-        clearTimeout(activeToastHideTimer);
-        activeToastHideTimer = null;
-    }
-    // Remove any existing toast
-    const existingToast = document.querySelector('.toast-notification');
-    if (existingToast) {
-        existingToast.remove();
-    }
+    clearToast();
 
     // Create toast element
     const toast = document.createElement('div');
@@ -67,25 +60,37 @@ export function showToast(message, type = 'info', duration = 4000) {
     // Add to body
     document.body.appendChild(toast);
 
-    // Trigger animation
-    activeToastShowTimer = setTimeout(() => toast.classList.add('show'), 10);
-
-    // Close button handler
-    closeButton.addEventListener('click', () => {
+    const dismissToast = () => {
         if (activeToastHideTimer) {
             clearTimeout(activeToastHideTimer);
             activeToastHideTimer = null;
         }
+        if (activeToastRemoveTimer) {
+            clearTimeout(activeToastRemoveTimer);
+            activeToastRemoveTimer = null;
+        }
         toast.classList.remove('show');
-        setTimeout(() => toast.remove(), 300);
-    });
+        toast.classList.add('hiding');
+        activeToastRemoveTimer = setTimeout(() => {
+            activeToastRemoveTimer = null;
+            toast.remove();
+        }, 300);
+    };
+
+    // Trigger animation
+    activeToastShowTimer = setTimeout(() => {
+        activeToastShowTimer = null;
+        toast.classList.add('show');
+    }, 10);
+
+    // Close button handler
+    closeButton.addEventListener('click', dismissToast);
 
     // Auto-remove after duration
     activeToastHideTimer = setTimeout(() => {
         activeToastHideTimer = null;
         if (toast.parentNode) {
-            toast.classList.remove('show');
-            setTimeout(() => toast.remove(), 300);
+            dismissToast();
         }
     }, duration);
 }

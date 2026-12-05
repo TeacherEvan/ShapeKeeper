@@ -623,6 +623,9 @@ export function showWinner(game) {
     const winnerText = document.getElementById('winnerText');
     const finalScores = document.getElementById('finalScores');
     const playAgainBtn = document.getElementById('playAgain');
+    if (playAgainBtn) {
+        playAgainBtn.disabled = false;
+    }
     const winnerLevelsBtn = document.getElementById('winnerLevelsBtn');
 
     if (winnerLevelsBtn) {

@@ -36,11 +36,19 @@ export function createParticlePool(maxPoolSize = 200) {
     return {
         acquire() {
             const p = free.pop() || { x: 0, y: 0, vx: 0, vy: 0, life: 1, decay: 0.02, trail: [] };
+            p.spark = false;
+            p.smoke = false;
+            if (Array.isArray(p.trail)) p.trail.length = 0;
+            else p.trail = [];
             active.add(p);
             return p;
         },
         release(p) {
+            if (!p) return;
             active.delete(p);
+            p.spark = false;
+            p.smoke = false;
+            if (Array.isArray(p.trail)) p.trail.length = 0;
             if (free.length < maxPoolSize) free.push(p);
         },
         poolSize: () => free.length + active.size,
@@ -64,7 +72,10 @@ export function spawnParticlesFromPool(pool, x, y, color, count) {
         p.size = 1.5 + Math.random() * 2;
         p.life = 1.0;
         p.decay = 0.015 + Math.random() * 0.01;
-        p.trail = [];
+        p.spark = false;
+        p.smoke = false;
+        if (Array.isArray(p.trail)) p.trail.length = 0;
+        else p.trail = [];
         spawned++;
     }
     return spawned;

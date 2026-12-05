@@ -11,5 +11,5 @@ export function maybeAnnounceTimeLow(owner, turnKey, remainingMs, durationMs) {
     const threshold = Math.min(10000, Math.floor(durationMs / 2));
     if (remainingMs > threshold || announced.get(owner) === turnKey) return;
     announced.set(owner, turnKey);
-    announceAlert(`${Math.max(1, Math.ceil(remainingMs / 1000))} seconds left`);
+    announceAlert(`${Math.ceil(threshold / 1000)} seconds left`);
 }

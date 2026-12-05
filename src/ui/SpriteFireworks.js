@@ -137,10 +137,13 @@ export class SpriteFireworksManager {
     }
 
     update(dtMs) {
+        const safeDtMs = Number.isFinite(dtMs) && dtMs > 0 ? dtMs : 16.6667;
+        const step = Math.min(safeDtMs, 50) / 16.6667;
+
         for (let i = this.shockwaves.length - 1; i >= 0; i--) {
             const s = this.shockwaves[i];
-            s.radius += 1.6;
-            s.alpha -= 0.035;
+            s.radius += 1.6 * step;
+            s.alpha -= 0.035 * step;
             if (s.alpha <= 0 || s.radius >= s.maxRadius) {
                 this.shockwaves.splice(i, 1);
             }
@@ -148,20 +151,21 @@ export class SpriteFireworksManager {
 
         for (let i = this.particles.length - 1; i >= 0; i--) {
             const p = this.particles[i];
-            p.life += dtMs;
+            p.life += safeDtMs;
 
             if (p.life >= p.maxLife) {
                 this.particles.splice(i, 1);
                 continue;
             }
 
-            p.vx *= p.drag;
-            p.vy *= p.drag;
-            p.vy += p.gravity;
-            p.x += p.vx;
-            p.y += p.vy;
+            const dragFactor = Math.pow(p.drag, step);
+            p.vx *= dragFactor;
+            p.vy *= dragFactor;
+            p.vy += p.gravity * step;
+            p.x += p.vx * step;
+            p.y += p.vy * step;
 
-            p.twinklePhase += p.twinkleSpeed;
+            p.twinklePhase += p.twinkleSpeed * step;
 
             const remainingLife = 1 - p.life / p.maxLife;
             // Sparkle twinkle modulation
@@ -180,8 +184,6 @@ export class SpriteFireworksManager {
             ctx.globalAlpha = Math.max(0, s.alpha);
             ctx.strokeStyle = s.color;
             ctx.lineWidth = 2;
-            ctx.shadowColor = s.color;
-            ctx.shadowBlur = 10;
             if (typeof ctx.beginPath === 'function') ctx.beginPath();
             if (typeof ctx.arc === 'function') ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
             if (typeof ctx.stroke === 'function') ctx.stroke();

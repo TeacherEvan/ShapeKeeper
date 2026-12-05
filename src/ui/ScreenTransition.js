@@ -15,14 +15,11 @@ let fullscreenTriggered = false;
 export function showScreen(screenId) {
     clearToast();
     const newScreen = document.getElementById(screenId);
+    if (!newScreen) {
+        console.warn(`[ScreenTransition] Unknown screenId "${screenId}"`);
+        return;
+    }
 
-    // Focus is handled in two beats around the visibility flip. The browser raises a
-    // synchronous "aria-hidden on focused element" warning the moment a focused
-    // control's ancestor gains `aria-hidden="true"`, so any control inside the
-    // outgoing screen must be blurred BEFORE the flip. The incoming screen is still
-    // `hidden`/`inert` at that point, and focusing a hidden element is a no-op that
-    // silently drops focus to <body>, so the incoming target is focused AFTER the
-    // flip instead.
     const activeEl = document.activeElement;
     const leavingFocused =
         activeEl &&
@@ -42,11 +39,12 @@ export function showScreen(screenId) {
         screen.inert = !isActive;
     });
 
-    if (leavingFocused && newScreen) {
+    if (leavingFocused) {
+        const candidates = newScreen.querySelectorAll(
+            'button:not([hidden]):not([disabled]), a[href]:not([hidden]), input:not([hidden]):not([disabled]), select:not([hidden]):not([disabled]), [tabindex]:not([tabindex="-1"]):not([hidden])'
+        );
         const focusTarget =
-            newScreen.querySelector(
-                'button:not([hidden]):not([disabled]), [href], input:not([hidden]):not([disabled]), select:not([hidden]):not([disabled]), [tabindex]:not([tabindex="-1"])'
-            ) || newScreen;
+            Array.from(candidates).find((el) => !el.closest('[hidden]')) || newScreen;
         focusTarget.focus({ preventScroll: true });
     }
 

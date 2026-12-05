@@ -73,7 +73,23 @@ export function moveKeyboardFocus(handler, rowDelta, colDelta) {
     handler.game.draw();
 }
 
+function canAcceptBoardInput(game) {
+    if (!game || game.isDestroyed || game.timedOut || game.gameState?.isGameOver?.()) {
+        return false;
+    }
+    if (game.aiThinking || game.isAITurn?.()) {
+        return false;
+    }
+    if (game.isMultiplayer && (!game.isMyTurn || game._drawInFlight)) {
+        return false;
+    }
+    return true;
+}
+
 export function handleKeyboardSelection(handler) {
+    if (!canAcceptBoardInput(handler.game)) {
+        return;
+    }
     const focusedDot = handler.game.keyboardFocusDot ||
         handler.game.selectedDot || { row: 0, col: 0 };
     setKeyboardFocusDot(handler, focusedDot, { announce: false });
@@ -112,11 +128,18 @@ export function handleKeyboardSelection(handler) {
             announceStatus('That line has already been drawn. Choose a different adjacent dot.');
             return;
         }
+        if (
+            handler.game.tutorialSystem?.isActive?.() &&
+            !handler.game.tutorialSystem.canDrawLine(handler.game.selectedDot, focusedDot)
+        ) {
+            return;
+        }
 
         announceStatus(
             `Drawing line from row ${handler.game.selectedDot.row + 1}, column ${handler.game.selectedDot.col + 1} to row ${focusedDot.row + 1}, column ${focusedDot.col + 1}.`
         );
         handler.game.drawLine(handler.game.selectedDot, focusedDot);
+        handler.selectionLocked = false;
         clearSelectionPreview(handler);
         handler.game.draw();
         return;

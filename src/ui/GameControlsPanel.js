@@ -67,8 +67,12 @@ export function createGameControlsPanel({ now = () => Date.now(), windowMs = 500
         },
         /** Programmatic close (e.g. when leaving the game screen). */
         close() {
-            setOpen(false);
+            const wasPrimed = primed;
             primed = false;
+            setOpen(false);
+            if (wasPrimed && typeof onChange === 'function') {
+                onChange({ isOpen: open });
+            }
         },
         /** Expose the window for UI tests / introspection. */
         windowMs,
@@ -127,8 +131,16 @@ export function bindGameControlsPanel(panel, toggleBtn, panelEl) {
 
     toggleBtn.addEventListener('click', onTap);
 
+    const onExternalChange = () => syncDom();
+    if (typeof window !== 'undefined') {
+        window.addEventListener('shapekeeper:screenChanged', onExternalChange);
+    }
+
     return () => {
         clearPrimeTimer();
         toggleBtn.removeEventListener('click', onTap);
+        if (typeof window !== 'undefined') {
+            window.removeEventListener('shapekeeper:screenChanged', onExternalChange);
+        }
     };
 }

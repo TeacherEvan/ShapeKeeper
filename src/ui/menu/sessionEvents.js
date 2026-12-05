@@ -30,10 +30,11 @@ export function bindSessionEvents(deps) {
     // Wire the mobile-first controls panel: a small toggle button that opens
     // the action row behind a double-tap (UX guard against accidental triggers
     // during gameplay). See src/ui/GameControlsPanel.js for the state machine.
+    let controlsPanel = null;
     const controlsToggleBtn = document.getElementById('gameControlsToggleBtn');
     const controlsPanelEl = document.getElementById('gameControlsPanel');
     if (controlsToggleBtn && controlsPanelEl) {
-        const controlsPanel = createGameControlsPanel();
+        controlsPanel = createGameControlsPanel();
         bindGameControlsPanel(controlsPanel, controlsToggleBtn, controlsPanelEl);
     }
 
@@ -84,6 +85,9 @@ export function bindSessionEvents(deps) {
 
     document.getElementById('exitGame').addEventListener('click', async () => {
         const { game, welcomeAnimation } = getState();
+        controlsPanel?.close?.();
+        hideGameOverSplash();
+        game?.uiManager?.stopCelebrations?.();
         exitFullscreen();
         if (game?.isMultiplayer && window.ShapeKeeperConvex?.getCurrentRoomId?.()) {
             await teardownMultiplayerSession({ leaveRoom: true });
@@ -105,20 +109,29 @@ export function bindSessionEvents(deps) {
             btn.disabled = true;
             btn.textContent = 'Waiting for opponent…';
         }
-        if (window.ShapeKeeperConvex?.requestRematch) {
+        try {
+            if (!window.ShapeKeeperConvex?.requestRematch) {
+                throw new Error('Rematch service unavailable');
+            }
             const result = await window.ShapeKeeperConvex.requestRematch();
             if (result?.error) {
-                if (btn) {
-                    btn.disabled = false;
-                    btn.textContent = 'Play Again';
-                }
-                showToast('Rematch failed: ' + result.error, 'error');
+                throw new Error(result.error);
             }
+        } catch (err) {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Play Again';
+            }
+            showToast('Rematch failed: ' + (err?.message || 'Unknown error'), 'error');
         }
     }
 
     document.getElementById('winnerMainMenu')?.addEventListener('click', async () => {
         const { game, welcomeAnimation } = getState();
+        controlsPanel?.close?.();
+        game?.uiManager?.stopCelebrations?.();
+        const playAgainBtn = document.getElementById('playAgain');
+        if (playAgainBtn) playAgainBtn.disabled = false;
         if (game?.isMultiplayer && window.ShapeKeeperConvex?.getCurrentRoomId?.()) {
             await teardownMultiplayerSession({ leaveRoom: true });
             return;
@@ -131,6 +144,8 @@ export function bindSessionEvents(deps) {
 
     document.getElementById('playAgain')?.addEventListener('click', async () => {
         const { game } = getState();
+        controlsPanel?.close?.();
+        game?.uiManager?.stopCelebrations?.();
         if (game?.isMultiplayer && window.ShapeKeeperConvex?.getCurrentRoomId?.()) {
             await requestOnlineRematch();
             return;
@@ -195,7 +210,14 @@ export function bindSessionEvents(deps) {
 
     window.addEventListener('keydown', (e) => {
         const overlay = document.getElementById('gameOverSplashOverlay');
-        if (!overlay || overlay.hidden) return;
+        const gameScreen = document.getElementById('gameScreen');
+        if (!overlay || overlay.hidden || !gameScreen?.classList.contains('active')) return;
+        const tag = e.target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+        if ((e.key === 'Enter' || e.key === ' ') && overlay.contains(document.activeElement)) {
+            if (document.activeElement?.tagName === 'BUTTON') return;
+        }
 
         if (e.key === ' ' || e.key === 'r' || e.key === 'R' || e.key === 'Enter') {
             e.preventDefault();

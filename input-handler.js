@@ -36,7 +36,6 @@ export class InputHandler {
         this.touchStartDot = null;
         this.lastInteractionTime = 0;
         this.lastTouchTime = 0;
-        this.selectionLocked = false;
         this.hoveredDot = null;
         this.selectionRibbon = null;
         this.lastPointerMoveTime = 0;
@@ -174,6 +173,16 @@ export class InputHandler {
         this.resetTransientState();
         this.canvas = nextCanvas;
         this.attachEventListeners();
+    }
+
+    get selectionLocked() {
+        return Boolean(this.game?.selectionLocked);
+    }
+
+    set selectionLocked(value) {
+        if (this.game) {
+            this.game.selectionLocked = Boolean(value);
+        }
     }
 
     handleContextMenu(e) {

@@ -28,6 +28,7 @@ export class AccessibleGridTree {
      * Build or rebuild the accessible DOM tree.
      */
     buildGridDOM() {
+        const hadFocus = Boolean(this.gridElement && this.gridElement.contains(document.activeElement));
         if (this.gridElement && this.gridElement.parentNode) {
             this.gridElement.parentNode.removeChild(this.gridElement);
         }
@@ -35,6 +36,7 @@ export class AccessibleGridTree {
         this.dotButtons.clear();
         this._rovingBtn = null;
         this._selectedBtn = null;
+        this.focusedDot = null;
 
         const rows = this.game.gridRows || 4;
         const cols = this.game.gridCols || 4;
@@ -97,13 +99,23 @@ export class AccessibleGridTree {
             if (coords) this.handleFocus(coords.row, coords.col);
         };
 
+        const onFocusOut = (e) => {
+            if (!grid.contains(e.relatedTarget)) {
+                this.game.showKeyboardFocusRing = false;
+                this.game.keyboardFocusDot = null;
+                this.game.draw?.();
+            }
+        };
+
         grid.addEventListener('keydown', onKeyDown);
         grid.addEventListener('click', onClick);
         grid.addEventListener('focusin', onFocusIn);
+        grid.addEventListener('focusout', onFocusOut);
         this._listeners.push(
             { target: grid, type: 'keydown', listener: onKeyDown },
             { target: grid, type: 'click', listener: onClick },
-            { target: grid, type: 'focusin', listener: onFocusIn }
+            { target: grid, type: 'focusin', listener: onFocusIn },
+            { target: grid, type: 'focusout', listener: onFocusOut }
         );
 
         this.gridElement = grid;
@@ -114,6 +126,9 @@ export class AccessibleGridTree {
             canvas.parentNode.insertBefore(grid, canvas.nextSibling);
         } else {
             document.body.appendChild(grid);
+        }
+        if (hadFocus && this._rovingBtn) {
+            this._rovingBtn.focus({ preventScroll: true });
         }
     }
 
@@ -219,6 +234,18 @@ export class AccessibleGridTree {
     }
 
     selectDot(row, col) {
+        if (
+            !this.game ||
+            this.game.isDestroyed ||
+            this.game.timedOut ||
+            this.game.gameState?.isGameOver?.() ||
+            this.game.aiThinking ||
+            this.game.isAITurn?.() ||
+            (this.game.isMultiplayer && (!this.game.isMyTurn || this.game._drawInFlight)) ||
+            this.game.selectionLocked
+        ) {
+            return;
+        }
         const dot = { row, col };
         if (this.game.soundManager?.ensureAudioContext) {
             this.game.soundManager.ensureAudioContext();
@@ -262,6 +289,13 @@ export class AccessibleGridTree {
                 return;
             }
 
+            if (
+                this.game.tutorialSystem?.isActive?.() &&
+                !this.game.tutorialSystem.canDrawLine(startDot, dot)
+            ) {
+                return;
+            }
+
             announceStatus(
                 `Drawing line from row ${startDot.row + 1}, column ${startDot.col + 1} to row ${row + 1}, column ${col + 1}.`
             );
@@ -277,8 +311,9 @@ export class AccessibleGridTree {
                 const drawResult = this.game.drawLine(startDot, dot);
                 if (drawResult && typeof drawResult.then === 'function') {
                     drawResult
-                        .then(() => finishSelection())
+                        .catch(() => {})
                         .finally(() => {
+                            finishSelection();
                             this.game.selectionLocked = false;
                         });
                 } else {

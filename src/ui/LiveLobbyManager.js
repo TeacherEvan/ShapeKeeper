@@ -176,6 +176,14 @@ export class LiveLobbyManager {
         if (me && typeof name === 'string') me.name = name;
     }
 
+    toggleReady() {
+        const me = this.players.find(
+            (p) => p.isYou || (this.mySessionId && p.sessionId === this.mySessionId)
+        );
+        if (me) me.isReady = !me.isReady;
+        return Boolean(me?.isReady);
+    }
+
     updateMyColor(color) {
         const me = this.players.find(
             (p) => p.isYou || (this.mySessionId && p.sessionId === this.mySessionId)

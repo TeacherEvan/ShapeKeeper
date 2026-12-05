@@ -65,7 +65,7 @@ function makeLocalGame(turnDurationSeconds, { localMode = 'human' } = {}) {
         turnDurationSeconds,
     });
     // Stop the rAF loop; the clock is driven manually below.
-    game.destroy();
+    game.disposables?.dispose?.();
     game.turnRemainingMs = null;
     game._localTurnClock = null;
     return game;

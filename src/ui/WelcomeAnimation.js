@@ -51,7 +51,7 @@ export class WelcomeAnimation {
         this.lastFrameTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
         this.isEasterEggActive = LevelsProgress.isEasterEggUnlocked();
         this.spatialPartitionGrid = null;
-        this.partitionCellSize = 120;
+        this.partitionCellSize = 140;
         this.mousePosition = { x: -1000, y: -1000 };
         this.mouseInfluenceRadius = 200;
         this.connectionDistance = 140;
@@ -966,8 +966,11 @@ export class WelcomeAnimation {
 
         // The sprite playground is the home screen and both side screens. On
         // the game canvas even a dimmed sprite read as a stray coloured pixel,
-        // so gameplay gets a completely clean background.
-        const particleAlpha = this.isDimmed ? 0 : 0.85;
+        // so gameplay gets a completely clean background (zero wasted strokes).
+        if (this.isDimmed) {
+            return;
+        }
+        const particleAlpha = 0.85;
 
         // Draw connections first (behind particles)
         this.drawConnections(particleAlpha);

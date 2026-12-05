@@ -1,6 +1,10 @@
 import { GAME_CONSTANTS } from '../constants.js';
+import { prefersReducedMotion } from '../utils.js';
 
 export function spawnSparkleEmojis(system, x, y, count = 3, cellSize = 20) {
+    if (prefersReducedMotion()) return;
+    const target = system.game?.animationSystem?.sparkleEmojis || system.sparkleEmojis;
+    if (!Array.isArray(target)) return;
     for (let i = 0; i < count; i++) {
         const offsetRange = cellSize * 1.5;
         const randomX = x + (Math.random() - 0.5) * offsetRange;
@@ -8,7 +12,7 @@ export function spawnSparkleEmojis(system, x, y, count = 3, cellSize = 20) {
         const emojiIndex = Math.floor(Math.random() * GAME_CONSTANTS.SPARKLE_EMOJIS.length);
         const emoji = GAME_CONSTANTS.SPARKLE_EMOJIS[emojiIndex];
 
-        system.sparkleEmojis.push({
+        target.push({
             x: randomX,
             y: randomY,
             emoji,
@@ -20,12 +24,14 @@ export function spawnSparkleEmojis(system, x, y, count = 3, cellSize = 20) {
 }
 
 export function createMultiplierParticles(system, x, y) {
+    if (prefersReducedMotion()) return;
     const sparkCount = GAME_CONSTANTS.PARTICLE_COUNT_MULTIPLIER_SPARKS;
     for (let i = 0; i < sparkCount; i++) {
         const angle = (Math.PI * 2 * i) / sparkCount;
         const speed = 2 + Math.random() * 3;
 
         const p = system.pool ? system.pool.acquire() : { trail: [] };
+        if (!p) break;
         p.x = x;
         p.y = y;
         p.vx = Math.cos(angle) * speed;
@@ -34,14 +40,17 @@ export function createMultiplierParticles(system, x, y) {
         p.size = 2 + Math.random() * 3;
         p.life = 1.0;
         p.decay = 0.01 + Math.random() * 0.01;
-        p.trail = [];
+        if (Array.isArray(p.trail)) p.trail.length = 0;
+        else p.trail = [];
         p.spark = true;
-        if (!system.particles.includes(p)) system.particles.push(p);
+        p.smoke = false;
+        system.particles.push(p);
     }
 
     const smokeCount = GAME_CONSTANTS.PARTICLE_COUNT_MULTIPLIER_SMOKE;
     for (let i = 0; i < smokeCount; i++) {
         const p = system.pool ? system.pool.acquire() : { trail: [] };
+        if (!p) break;
         p.x = x + (Math.random() - 0.5) * 20;
         p.y = y;
         p.vx = (Math.random() - 0.5) * 0.5;
@@ -50,8 +59,10 @@ export function createMultiplierParticles(system, x, y) {
         p.size = 5 + Math.random() * 5;
         p.life = 1.0;
         p.decay = 0.008;
-        p.trail = [];
+        if (Array.isArray(p.trail)) p.trail.length = 0;
+        else p.trail = [];
+        p.spark = false;
         p.smoke = true;
-        if (!system.particles.includes(p)) system.particles.push(p);
+        system.particles.push(p);
     }
 }

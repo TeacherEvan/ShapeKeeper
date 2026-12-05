@@ -30,9 +30,14 @@ function clamp(value, min, max) {
 }
 
 function createLavaParticle(bounds) {
-    const boardW = Math.max(1, bounds.maxX - bounds.minX);
-    const boardH = Math.max(1, bounds.maxY - bounds.minY);
-    const maxRadius = Math.max(1, Math.min(boardW, boardH) * 0.25);
+    const rawW = Number.isFinite(bounds.maxX - bounds.minX) ? bounds.maxX - bounds.minX : 0;
+    const rawH = Number.isFinite(bounds.maxY - bounds.minY) ? bounds.maxY - bounds.minY : 0;
+    if (rawW <= 0 || rawH <= 0) {
+        const minX = Number.isFinite(bounds.minX) ? bounds.minX : 0;
+        const minY = Number.isFinite(bounds.minY) ? bounds.minY : 0;
+        return { x: minX, y: minY, vx: 0, vy: 0, r: 0 };
+    }
+    const maxRadius = Math.min(rawW, rawH) * 0.25;
     const rawR =
         GAME_CONSTANTS.LAVA_PARTICLE_RADIUS_MIN +
         Math.random() *
@@ -42,12 +47,12 @@ function createLavaParticle(bounds) {
     const speed = GAME_CONSTANTS.LAVA_PARTICLE_SPEED * (0.6 + Math.random() * 0.8);
     return {
         x: clamp(
-            bounds.minX + r + Math.random() * Math.max(1, bounds.maxX - bounds.minX - 2 * r),
+            bounds.minX + r + Math.random() * Math.max(0, rawW - 2 * r),
             bounds.minX + r,
             bounds.maxX - r
         ),
         y: clamp(
-            bounds.minY + r + Math.random() * Math.max(1, bounds.maxY - bounds.minY - 2 * r),
+            bounds.minY + r + Math.random() * Math.max(0, rawH - 2 * r),
             bounds.minY + r,
             bounds.maxY - r
         ),
@@ -83,38 +88,54 @@ export function initializeLavaParticles(game, count = GAME_CONSTANTS.LAVA_PARTIC
  */
 export function updateLavaParticles(particles, game, remainingMs, dtSeconds = 1 / 60) {
     const bounds = computeBoardBounds(game);
-    const boardW = Math.max(1, bounds.maxX - bounds.minX);
-    const boardH = Math.max(1, bounds.maxY - bounds.minY);
-    const maxRadius = Math.max(1, Math.min(boardW, boardH) * 0.25);
-    const step = Math.min(Math.max(dtSeconds, 0), 0.1) * 60;
+    const rawW = Number.isFinite(bounds.maxX - bounds.minX) ? bounds.maxX - bounds.minX : 0;
+    const rawH = Number.isFinite(bounds.maxY - bounds.minY) ? bounds.maxY - bounds.minY : 0;
+    if (rawW <= 0 || rawH <= 0) {
+        const minX = Number.isFinite(bounds.minX) ? bounds.minX : 0;
+        const minY = Number.isFinite(bounds.minY) ? bounds.minY : 0;
+        for (const p of particles) {
+            p.r = 0;
+            p.x = minX;
+            p.y = minY;
+        }
+        return particles;
+    }
+    const maxRadius = Math.min(rawW, rawH) * 0.25;
+    const safeDt = Number.isFinite(dtSeconds) ? dtSeconds : 1 / 60;
+    const step = Math.min(Math.max(safeDt, 0), 0.1) * 60;
     const urgent = remainingMs <= GAME_CONSTANTS.LAVA_URGENCY_THRESHOLD_MS;
     const speedScale = urgent ? GAME_CONSTANTS.LAVA_URGENCY_SPEED_SCALE : 1;
     const buoyancy = urgent ? GAME_CONSTANTS.LAVA_URGENCY_BUOYANCY : 0;
     const minSpeed = GAME_CONSTANTS.LAVA_PARTICLE_SPEED * 0.55;
+    const minDownVy = urgent ? buoyancy / speedScale + 0.05 : 0;
 
     for (const p of particles) {
-        if (p.r > maxRadius) p.r = maxRadius;
+        if (!Number.isFinite(p.x)) p.x = bounds.minX + maxRadius;
+        if (!Number.isFinite(p.y)) p.y = bounds.minY + maxRadius;
+        if (!Number.isFinite(p.vx)) p.vx = minSpeed;
+        if (!Number.isFinite(p.vy)) p.vy = minSpeed;
+        if (!Number.isFinite(p.r) || p.r > maxRadius) p.r = maxRadius;
+
         p.x += p.vx * speedScale * step;
         p.y += (p.vy * speedScale - buoyancy) * step;
 
         let bounced = false;
-        // Elastic boundary reflection; clamp hard so particles never leak (NFR-1).
         if (p.x - p.r < bounds.minX) {
             p.x = bounds.minX + p.r;
-            p.vx = Math.abs(p.vx) * GAME_CONSTANTS.LAVA_BOUNCE_DAMPING;
+            if (p.vx < 0) p.vx = Math.abs(p.vx) * GAME_CONSTANTS.LAVA_BOUNCE_DAMPING;
             bounced = true;
         } else if (p.x + p.r > bounds.maxX) {
             p.x = bounds.maxX - p.r;
-            p.vx = -Math.abs(p.vx) * GAME_CONSTANTS.LAVA_BOUNCE_DAMPING;
+            if (p.vx > 0) p.vx = -Math.abs(p.vx) * GAME_CONSTANTS.LAVA_BOUNCE_DAMPING;
             bounced = true;
         }
         if (p.y - p.r < bounds.minY) {
             p.y = bounds.minY + p.r;
-            p.vy = Math.abs(p.vy) * GAME_CONSTANTS.LAVA_BOUNCE_DAMPING;
+            p.vy = Math.max(Math.abs(p.vy) * GAME_CONSTANTS.LAVA_BOUNCE_DAMPING, minDownVy);
             bounced = true;
         } else if (p.y + p.r > bounds.maxY) {
             p.y = bounds.maxY - p.r;
-            p.vy = -Math.abs(p.vy) * GAME_CONSTANTS.LAVA_BOUNCE_DAMPING;
+            if (p.vy > 0) p.vy = -Math.abs(p.vy) * GAME_CONSTANTS.LAVA_BOUNCE_DAMPING;
             bounced = true;
         }
 

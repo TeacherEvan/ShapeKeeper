@@ -191,7 +191,12 @@ export function renderLevelsGrid(deps) {
                 });
             } else if (opensGate) {
                 btn.addEventListener('click', () => {
-                    openUnlockGate({ onUnlocked: () => renderLevelsGrid(deps) });
+                    openUnlockGate({
+                        onUnlocked: () => {
+                            renderLevelsGrid(deps);
+                            document.querySelector(`#levelsGrid [data-level="${lvl}"]`)?.focus();
+                        },
+                    });
                 });
             }
 

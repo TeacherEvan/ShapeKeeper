@@ -122,8 +122,11 @@ function setStartupState(nextState, overrides = {}) {
 }
 
 function setActiveGame(nextGame) {
-    if (game && game !== nextGame && typeof game.destroy === 'function') {
-        game.destroy();
+    if (game && game !== nextGame) {
+        game.uiManager?.stopCelebrations?.();
+        if (typeof game.destroy === 'function') {
+            game.destroy();
+        }
     }
     game = nextGame;
     window.__shapeKeeperActiveGame = nextGame;
@@ -229,11 +232,12 @@ function ensureConnectionStateMonitoring() {
                 return;
             }
 
-            if (newState === 'disconnected' && phase === STARTUP_STATES.IN_MATCH) {
+            if (newState === 'disconnected' && (phase === STARTUP_STATES.IN_MATCH || phase === STARTUP_STATES.RECONNECTING)) {
                 game?.uiManager?.displayLoadingSkeleton(true);
                 setStartupState(STARTUP_STATES.DESYNCED, {
                     visible: true,
-                    hint: 'Connection dropped. Waiting to recover the live board state.',
+                    showActions: true,
+                    hint: 'Connection dropped. Retry sync or leave to the main menu.',
                 });
                 return;
             }
@@ -265,14 +269,20 @@ function resetStartupState({ preserveLastRoomState = false } = {}) {
     });
 }
 
+let multiplayerSessionGeneration = 0;
+
 async function primeAuthoritativeGameState(reason = 'startup') {
     if (!window.ShapeKeeperConvex?.getGameState) {
         return;
     }
 
+    const gen = multiplayerSessionGeneration;
     try {
         console.log('[Startup] Requesting authoritative game snapshot', { reason });
         const snapshot = await window.ShapeKeeperConvex.getGameState();
+        if (gen !== multiplayerSessionGeneration || !game?.isMultiplayer) {
+            return;
+        }
         if (snapshot) {
             handleGameStateUpdate(snapshot);
         }
@@ -286,6 +296,7 @@ async function teardownMultiplayerSession({
     targetScreen = 'mainMenuScreen',
     preserveLastRoomState = false,
 } = {}) {
+    multiplayerSessionGeneration += 1;
     multiplayerStartup.clearAwaitingTimeout();
     clearSubscriptions({ room: true, gameState: true });
 
@@ -296,6 +307,7 @@ async function teardownMultiplayerSession({
     ) {
         await window.ShapeKeeperConvex.leaveRoom();
     }
+    window.ShapeKeeperConvex?.cleanupRoomResources?.();
 
     lobbyManager.leaveRoom();
     clearLobbyTimers();
@@ -310,6 +322,7 @@ async function teardownMultiplayerSession({
 }
 
 function initializeMultiplayerGame(roomState) {
+    multiplayerSessionGeneration += 1;
     multiplayerStartup.beginGameShell(roomState);
 
     setStartupState(STARTUP_STATES.INITIALIZING_GAME_SHELL);
