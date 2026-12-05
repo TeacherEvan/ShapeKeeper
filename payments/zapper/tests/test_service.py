@@ -177,6 +177,7 @@ class WebhookTests(unittest.TestCase):
 
         other = make_config()
         store = OrderStore(other.db_path)
+        self.addCleanup(store.close)
         service = PaymentService(other, FakeClient({"status": "Success", "errors": []}), store)
         checkout = service.checkout("shapekeeper-unlock")
         failed = notification(checkout["orderId"], status="Failed")

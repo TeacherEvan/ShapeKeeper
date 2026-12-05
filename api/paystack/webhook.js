@@ -15,6 +15,7 @@ import {
     isRefunded,
     persistBridgeRevoke,
 } from '../lib/license-store.js';
+import { applySecurityHeaders } from '../lib/http-security.js';
 import {
     logger,
     alertSignatureFailure,
@@ -30,7 +31,8 @@ export const config = { api: { bodyParser: false } };
 
 const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 
-const HEX_128 = /^[0-9a-f]{128}$/;
+const HEX_128 = /^[0-9a-f]{128}$/i;
+const REF_SHAPE = /^[A-Za-z0-9_-]{6,64}$/;
 
 /** Constant-time compare once both sides are known-good 128-char hex. */
 function timingSafeHexEqual(a, b) {
@@ -68,6 +70,7 @@ async function hmacSha512Hex(secret, message) {
 }
 
 export default async function handler(req, res) {
+    if (typeof res.setHeader === 'function') applySecurityHeaders(res);
     const requestId = req.headers['x-vercel-invocation-id'] || req.headers['x-request-id'];
 
     if (req.method !== 'POST') {
@@ -136,6 +139,13 @@ export default async function handler(req, res) {
     });
 
     try {
+        const rawRef =
+            eventType === 'refund.processed'
+                ? data.transaction_reference || data.reference
+                : data.reference;
+        const reference =
+            typeof rawRef === 'string' && REF_SHAPE.test(rawRef.trim()) ? rawRef.trim() : '';
+
         switch (eventType) {
             case 'charge.success': {
                 // Payment went through. The licence is normally minted by the
@@ -144,43 +154,42 @@ export default async function handler(req, res) {
                 // the Convex webhook path mints here. What matters NOW is that
                 // a previously refunded reference cannot resurrect: if the
                 // refund tombstone exists, keep it (verify re-checks it).
-                const refunded = await isRefunded(data.reference);
+                const refunded = reference ? await isRefunded(reference) : false;
                 logger.info('charge.success processed', {
                     requestId,
-                    reference: data.reference,
+                    reference: reference || undefined,
                     previouslyRefunded: !!refunded,
                 });
                 break;
             }
 
-            case 'charge.refunded': {
+            case 'charge.refunded':
+            case 'refund.processed': {
                 // Tombstone FIRST (an out-of-order late charge.success must
                 // not mint active licences for refunded money), then revoke
                 // the licence record itself so /license/validate rejects it.
-                if (data.reference) {
-                    await markRefunded(data.reference);
-                    await revokeByReference(data.reference);
-                    const bridge = await persistBridgeRevoke(data.reference);
+                if (reference) {
+                    await markRefunded(reference);
+                    await revokeByReference(reference);
+                    const bridge = await persistBridgeRevoke(reference);
                     if (!bridge?.bridged) {
                         logger.warn('Bridge revoke failed (tombstone kept locally)', {
-                            reference: data.reference,
+                            reference,
                             bridge,
                         });
                     }
-                    alertRefundedCharge(data.reference, { requestId });
+                    alertRefundedCharge(reference, { requestId, event: eventType });
                 }
                 break;
             }
 
-            case 'refund.processed':
             case 'refund.pending':
             case 'refund.processing':
-                // Refund lifecycle events — only charge.refunded verdicts as
-                // final; log the intermediate states for reconciliation.
+                // Intermediate refund lifecycle events — log for reconciliation.
                 logger.info('Refund lifecycle event', {
                     requestId,
                     event: eventType,
-                    reference: data?.reference,
+                    reference: reference || undefined,
                 });
                 break;
 

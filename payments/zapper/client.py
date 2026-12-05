@@ -18,6 +18,8 @@ class ZapperError(RuntimeError):
 
 
 def default_transport(method, url, headers, body, timeout):
+    if not str(url).startswith("https://"):
+        raise ZapperError("Zapper URL must use HTTPS")
     data = json.dumps(body).encode("utf-8") if body is not None else None
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -59,7 +61,10 @@ class ZapperClient:
                 self.config.timeout_seconds,
             )
         except urllib.error.HTTPError as exc:
-            raise ZapperError(f"Zapper session request failed with HTTP {exc.code}") from exc
+            try:
+                raise ZapperError(f"Zapper session request failed with HTTP {exc.code}") from exc
+            finally:
+                exc.close()
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
             raise ZapperError(f"Zapper session request failed: {exc}") from exc
 
@@ -82,7 +87,10 @@ class ZapperClient:
                 self.config.timeout_seconds,
             )
         except urllib.error.HTTPError as exc:
-            raise ZapperError(f"Zapper payment lookup failed with HTTP {exc.code}") from exc
+            try:
+                raise ZapperError(f"Zapper payment lookup failed with HTTP {exc.code}") from exc
+            finally:
+                exc.close()
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
             raise ZapperError(f"Zapper payment lookup failed: {exc}") from exc
         if status < 200 or status >= 300:

@@ -33,14 +33,43 @@ export function isPaywallEnabled() {
     return typeof window !== 'undefined' && window.PAYWALL_ENABLED === true;
 }
 
+function sanitizeUrl(raw, { allowRelative = true, allowHttps = true } = {}) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (allowRelative && trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+        return trimmed;
+    }
+    try {
+        const base =
+            typeof window !== 'undefined' && window.location?.origin
+                ? window.location.origin
+                : 'https://shape-keeper.vercel.app';
+        const parsed = new URL(trimmed, base);
+        if (parsed.username !== '' || parsed.password !== '') return '';
+        if (allowHttps && parsed.protocol === 'https:') return trimmed;
+        if (
+            typeof window !== 'undefined' &&
+            window.location?.origin &&
+            parsed.origin === window.location.origin &&
+            ['http:', 'https:'].includes(parsed.protocol)
+        ) {
+            return trimmed;
+        }
+        return '';
+    } catch {
+        return '';
+    }
+}
+
 export function getCheckoutUrl() {
     const url = typeof window !== 'undefined' ? window.UNLOCK_CHECKOUT_URL : '';
-    return typeof url === 'string' ? url : '';
+    return sanitizeUrl(url);
 }
 
 export function getValidateUrl() {
     const url = typeof window !== 'undefined' ? window.LICENSE_VALIDATE_URL : '';
-    return typeof url === 'string' && url ? url : DEFAULT_VALIDATE_URL;
+    return sanitizeUrl(url) || DEFAULT_VALIDATE_URL;
 }
 
 export function getPriceLabel() {

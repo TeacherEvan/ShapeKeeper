@@ -81,7 +81,7 @@ class TestCreateDonation(unittest.TestCase):
         transport = FakeTransport(
             [
                 (200, TOKEN),
-                (201, {"id": "ORDER-1", "links": [{"rel": "approve", "href": "https://approve.test"}]}),
+                (201, {"id": "ORDER-1", "links": [{"rel": "approve", "href": "https://www.sandbox.paypal.com/checkoutnow?token=ORDER-1"}]}),
             ]
         )
         result = create_donation_order(
@@ -94,14 +94,14 @@ class TestCreateDonation(unittest.TestCase):
         self.assertEqual(unit["invoice_id"], "donor-1")
         self.assertIn("no goods or services", unit["description"].lower())
         self.assertEqual(store.get("donor-1"), Price("5.00", "USD"))
-        self.assertEqual(result["approve_url"], "https://approve.test")
+        self.assertEqual(result["approve_url"], "https://www.sandbox.paypal.com/checkoutnow?token=ORDER-1")
 
     def test_zar_donation_uses_configured_rate(self):
         store = InMemoryDonationStore()
         transport = FakeTransport(
             [
                 (200, TOKEN),
-                (201, {"id": "ORDER-2", "links": [{"rel": "approve", "href": "https://approve.test/2"}]}),
+                (201, {"id": "ORDER-2", "links": [{"rel": "approve", "href": "https://www.sandbox.paypal.com/checkoutnow?token=ORDER-2"}]}),
             ]
         )
         create_donation_order(

@@ -1,0 +1,307 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Readable } from 'node:stream';
+import { cspReportHandler } from '../convex/http.ts';
+import { deriveLicenceKey } from '../convex/derive.ts';
+import { LevelsProgress } from '../src/ui/LevelsProgress.js';
+import { getCheckoutUrl, getValidateUrl } from '../src/ui/UnlockGate.js';
+import { initializePayShortcut } from '../src/ui/PayShortcut.js';
+
+function createRes() {
+    return {
+        statusCode: 200,
+        headers: {},
+        body: undefined,
+        setHeader(k, v) {
+            this.headers[k] = v;
+        },
+        status(code) {
+            this.statusCode = code;
+            return this;
+        },
+        json(payload) {
+            this.body = payload;
+            return this;
+        },
+        end() {
+            return this;
+        },
+    };
+}
+
+function mockWebhookReq(rawBody, headers = {}) {
+    const stream = Readable.from([Buffer.from(rawBody, 'utf8')]);
+    stream.method = 'POST';
+    stream.headers = { 'content-type': 'application/json', ...headers };
+    return stream;
+}
+
+async function hmac512Hex(secret, message) {
+    const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(secret),
+        { name: 'HMAC', hash: 'SHA-512' },
+        false,
+        ['sign']
+    );
+    const bytes = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+    return Array.from(new Uint8Array(bytes))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+}
+
+describe('Payment security audit regressions', () => {
+    const savedEnv = { ...process.env };
+
+    beforeEach(() => {
+        localStorage.clear();
+        vi.restoreAllMocks();
+    });
+
+    afterEach(() => {
+        process.env = { ...savedEnv };
+        delete window.UNLOCK_CHECKOUT_URL;
+        delete window.LICENSE_VALIDATE_URL;
+        delete window.DONATION_URL;
+        delete window.PAYWALL_ENABLED;
+        document.body.innerHTML = '';
+    });
+
+    it('rejects disallowed Origin with 403 and no ACAO header across Vercel payment APIs', async () => {
+        const { default: verify } = await import('../api/paystack/verify.js');
+        const { default: validate } = await import('../api/license/validate.js');
+        const { default: createOrder } = await import('../api/paypal/create-order.js');
+        const { default: captureOrder } = await import('../api/paypal/capture-order.js');
+
+        for (const handler of [verify, validate, createOrder, captureOrder]) {
+            const res = createRes();
+            await handler(
+                { method: 'POST', headers: { origin: 'https://evil.example' }, body: {} },
+                res
+            );
+            expect(res.statusCode).toBe(403);
+            expect(res.headers['Access-Control-Allow-Origin']).toBeUndefined();
+            expect(res.headers['Cache-Control']).toBe('no-store');
+            expect(res.headers['X-Content-Type-Options']).toBe('nosniff');
+        }
+    });
+
+    it('reflects allowlisted Origin and sets Vary: Origin + no-store headers', async () => {
+        const { default: validate } = await import('../api/license/validate.js');
+        const res = createRes();
+        await validate(
+            {
+                method: 'POST',
+                headers: { origin: 'https://shape-keeper.vercel.app' },
+                body: { license_key: 'bad' },
+            },
+            res
+        );
+        expect(res.statusCode).toBe(400);
+        expect(res.headers['Access-Control-Allow-Origin']).toBe('https://shape-keeper.vercel.app');
+        expect(res.headers['Vary']).toBe('Origin');
+        expect(res.headers['Cache-Control']).toBe('no-store');
+    });
+
+    it('license-store stores hash-only (no plaintext key or email) when secret is set and re-derives deterministically', async () => {
+        delete process.env.KV_REST_API_URL;
+        delete process.env.KV_REST_API_TOKEN;
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_hash_only_secret';
+        vi.resetModules();
+        const store = await import('../api/lib/license-store.js');
+
+        const first = await store.mintLicence('ref_hash_only_1', 'buyer@example.com', 1800);
+        expect(first.created).toBe(true);
+        const stored = await store.getLicenceByKey(first.key);
+        expect(stored).toBeTruthy();
+        expect(stored.key).toBeUndefined();
+        expect(stored.email).toBeUndefined();
+        expect(stored.keyHash).toMatch(/^[0-9a-f]{64}$/);
+
+        const second = await store.mintLicence('ref_hash_only_1', 'buyer@example.com', 1800);
+        expect(second.created).toBe(false);
+        expect(second.key).toBe(first.key);
+    });
+
+    it('persistBridge rejects insecure non-localhost HTTP URLs and short tokens', async () => {
+        process.env.CONVEX_BRIDGE_URL = 'http://evil.example.com';
+        process.env.CONVEX_BRIDGE_TOKEN = 't'.repeat(40);
+        vi.resetModules();
+        const store = await import('../api/lib/license-store.js');
+        const badUrl = await store.persistBridge('ref_bridge_1', 1800);
+        expect(badUrl.bridged).toBe(false);
+        expect(badUrl.reason).toBe('invalid bridge url');
+
+        process.env.CONVEX_BRIDGE_URL = 'https://precise-ladybug-504.convex.site';
+        process.env.CONVEX_BRIDGE_TOKEN = 'short';
+        const badToken = await store.persistBridge('ref_bridge_1', 1800);
+        expect(badToken.bridged).toBe(false);
+        expect(badToken.reason).toBe('invalid bridge token');
+    });
+
+    it('api/paypal/create-order rejects tampered PAYPAL_API_URL (SSRF prevention)', async () => {
+        process.env.PAYPAL_CLIENT_ID = 'id';
+        process.env.PAYPAL_CLIENT_SECRET = 'sec';
+        process.env.PAYPAL_API_URL = 'https://attacker.example.com';
+        const fetchSpy = vi.fn();
+        vi.stubGlobal('fetch', fetchSpy);
+
+        const { default: createOrder } = await import('../api/paypal/create-order.js');
+        const res = createRes();
+        await createOrder({ method: 'POST', headers: {}, body: { amount_usd: '3.00' } }, res);
+        expect(res.statusCode).toBe(502);
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('api/paypal/create-order rejects non-paypal.com approve_url', async () => {
+        process.env.PAYPAL_CLIENT_ID = 'id';
+        process.env.PAYPAL_CLIENT_SECRET = 'sec';
+        delete process.env.PAYPAL_API_URL;
+        vi.stubGlobal(
+            'fetch',
+            vi
+                .fn()
+                .mockResolvedValueOnce({
+                    ok: true,
+                    json: async () => ({ access_token: 'tok' }),
+                })
+                .mockResolvedValueOnce({
+                    ok: true,
+                    json: async () => ({
+                        id: 'ORD123',
+                        status: 'CREATED',
+                        links: [{ rel: 'approve', href: 'https://evil-paypal.com/steal' }],
+                    }),
+                })
+        );
+
+        const { default: createOrder } = await import('../api/paypal/create-order.js');
+        const res = createRes();
+        await createOrder({ method: 'POST', headers: {}, body: { amount_usd: '3.00' } }, res);
+        expect(res.statusCode).toBe(502);
+    });
+
+    it('Convex paystackWebhookHandler handles refund.processed using transaction_reference', async () => {
+        const secret = 'sk_test_convex_refund_processed';
+        process.env.PAYSTACK_SECRET_KEY = secret;
+        vi.resetModules();
+        const { paystackWebhookHandler: pwh } = await import('../convex/http.ts');
+
+        const mutations = [];
+        const ctx = {
+            runMutation: vi.fn(async (_fn, args) => {
+                mutations.push(args);
+                return { revoked: true };
+            }),
+            runQuery: vi.fn(),
+        };
+        const raw = JSON.stringify({
+            event: 'refund.processed',
+            data: { transaction_reference: 'ref_refund_proc_1' },
+        });
+        const sig = (await hmac512Hex(secret, raw)).toUpperCase();
+        const req = new Request('https://example.convex.site/paystack/webhook', {
+            method: 'POST',
+            headers: { 'x-paystack-signature': sig },
+            body: raw,
+        });
+        const res = await pwh(ctx, req);
+        expect(res.status).toBe(200);
+        expect(mutations).toEqual([
+            { reference: 'ref_refund_proc_1' },
+            { reference: 'ref_refund_proc_1' },
+        ]);
+    });
+
+    it('Vercel api/paystack/webhook handles refund.processed and uppercase 128-hex signatures', async () => {
+        const secret = 'sk_test_vercel_refund_processed';
+        process.env.PAYSTACK_SECRET_KEY = secret;
+        const raw = JSON.stringify({
+            event: 'refund.processed',
+            data: { transaction_reference: 'ref_v_refund_1' },
+        });
+        const sig = (await hmac512Hex(secret, raw)).toUpperCase();
+
+        vi.resetModules();
+        vi.doMock('../api/lib/license-store.js', () => ({
+            markRefunded: vi.fn(async () => true),
+            revokeByReference: vi.fn(async () => true),
+            isRefunded: vi.fn(async () => false),
+            persistBridgeRevoke: vi.fn(async () => ({ bridged: true })),
+        }));
+        const store = await import('../api/lib/license-store.js');
+        const { default: webhook } = await import('../api/paystack/webhook.js');
+        const res = createRes();
+        await webhook(mockWebhookReq(raw, { 'x-paystack-signature': sig }), res);
+        expect(res.statusCode).toBe(200);
+        expect(store.markRefunded).toHaveBeenCalledWith('ref_v_refund_1');
+        expect(store.revokeByReference).toHaveBeenCalledWith('ref_v_refund_1');
+        expect(store.persistBridgeRevoke).toHaveBeenCalledWith('ref_v_refund_1');
+        vi.doUnmock('../api/lib/license-store.js');
+    });
+
+    it('Convex bridgeRecordLicenceHandler sanitizes internal errors without leaking stack/stage', async () => {
+        process.env.BRIDGE_TOKEN = 'b'.repeat(40);
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_bridge_err';
+        vi.resetModules();
+        const { bridgeRecordLicenceHandler: brh } = await import('../convex/http.ts');
+        const ctx = {
+            runMutation: vi.fn(async () => {
+                throw new Error('sensitive db internals');
+            }),
+        };
+        const req = new Request('https://example.convex.site/bridge/record-licence', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-bridge-token': 'b'.repeat(40) },
+            body: JSON.stringify({ reference: 'ref_err_1234', amountKobo: 1800 }),
+        });
+        const res = await brh(ctx, req);
+        expect(res.status).toBe(500);
+        const body = await res.json();
+        expect(body).toEqual({ ok: false, reason: 'Internal error' });
+        expect(body.stage).toBeUndefined();
+        expect(body.error).toBeUndefined();
+    });
+
+    it('Convex cspReportHandler drops oversized payloads (> 16 KiB) with 204', async () => {
+        const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+        const oversized = JSON.stringify({ pad: 'a'.repeat(20000) });
+        const req = new Request('https://example.convex.site/csp-report', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: oversized,
+        });
+        const res = await cspReportHandler({}, req);
+        expect(res.status).toBe(204);
+        expect(logSpy).not.toHaveBeenCalled();
+    });
+
+    it('UnlockGate & PayShortcut reject javascript: URLs and hide Unlock when entitled', () => {
+        window.UNLOCK_CHECKOUT_URL = 'javascript:alert(1)';
+        window.LICENSE_VALIDATE_URL = 'javascript:alert(2)';
+        expect(getCheckoutUrl()).toBe('');
+        expect(getValidateUrl()).toBe('/api/license/validate');
+
+        document.body.innerHTML = `
+            <div id="payShortcut" hidden>
+                <a id="payShortcutUnlock" href="/checkout.html" hidden>Unlock</a>
+                <a id="payShortcutTip" href="donate.html" hidden>Tip</a>
+            </div>
+        `;
+        window.PAYWALL_ENABLED = true;
+        window.UNLOCK_CHECKOUT_URL = '/checkout.html';
+        window.DONATION_URL = 'javascript:alert(3)';
+        LevelsProgress.setEntitled(true);
+
+        const result = initializePayShortcut();
+        expect(result.initialized).toBe(true);
+        expect(document.getElementById('payShortcutUnlock').hidden).toBe(true);
+        expect(document.getElementById('payShortcutTip').getAttribute('href')).toBe('donate.html');
+    });
+
+    it('deriveLicenceKey stays identical across Vercel and Convex modules', async () => {
+        const { deriveLicenceKey: vercelDerive } = await import('../api/lib/derive.mjs');
+        const secret = 'sk_test_parity_check';
+        const ref = 'SK-TestRef_12345';
+        expect(await vercelDerive(ref, secret)).toBe(await deriveLicenceKey(ref, secret));
+    });
+});

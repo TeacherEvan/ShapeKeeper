@@ -9,7 +9,12 @@
  * { box-sizing:border-box; }
  body { margin:0; min-height:100vh; min-height:100dvh; padding:16px; display:grid; place-items:center;
         background:#030611; color:#f8f4ea; font-family:system-ui,-apple-system,sans-serif; }
- .card { width:min(440px,100%); padding:32px; border:1px solid rgba(255,209,102,.3); border-radius:22px;
+ .shell { width:min(440px,100%); }
+ .back { display:inline-flex; align-items:center; min-height:44px; padding:8px 4px; margin-bottom:10px;
+         color:#b9c3d6; text-decoration:none; font-size:.92rem; }
+ .back:hover { color:#ffd166; }
+ .back:focus-visible, .primary-link:focus-visible { outline:3px solid #ffd166; outline-offset:2px; }
+ .card { width:100%; padding:32px; border:1px solid rgba(255,209,102,.3); border-radius:22px;
          background:#0b1430; box-shadow:0 24px 70px rgba(0,0,0,.65); }
  @media (max-width:390px) { .card { padding:20px; } }
  h1 { margin:0 0 8px; font-size:1.7rem; }
@@ -19,11 +24,16 @@
           font-weight:700; font-size:1rem; cursor:pointer; }
  button:focus-visible, input:focus-visible { outline:3px solid #ffd166; outline-offset:2px; }
  button:disabled { opacity:.55; cursor:wait; }
- @media (forced-colors: active) { button { border:2px solid ButtonText; } }
+ @media (forced-colors: active) { button, .primary-link { border:2px solid ButtonText; } }
  #msg { margin-top:14px; min-height:1.4em; color:#ff8fab; }
  .key-display { margin-top:16px; padding:12px; background:rgba(255,209,102,.1); border:1px solid rgba(255,209,102,.3);
                 border-radius:8px; font-family:monospace; font-size:0.9rem; word-break:break-all; display:none; }
  .key-display.show { display:block; }
+ .post-purchase { display:grid; gap:10px; margin-top:14px; }
+ .post-purchase[hidden] { display:none; }
+ .secondary-btn { background:rgba(255,209,102,.12); color:#f8f4ea; border:1px solid rgba(255,209,102,.35); }
+ .primary-link { display:inline-flex; align-items:center; justify-content:center; width:100%; min-height:44px; padding:12px 14px;
+                 border-radius:12px; background:#ffd166; color:#0b1430; font-weight:700; text-decoration:none; }
 </style>
 <!-- Order matters: config.js sets the window globals, scripts/checkout.js reads
      them. Both are external files because the strict site CSP (script-src
@@ -33,6 +43,8 @@
 <script src="scripts/checkout.js" defer></script>
 </head>
 <body>
+<div class="shell">
+<a class="back" href="/">← Back to ShapeKeeper</a>
 <main class="card">
  <h1>Unlock all 100 levels</h1>
  <p>One payment of <strong>R18</strong> permanently unlocks levels 20–100. No subscription, no perks, no advantage over other players.</p>
@@ -45,6 +57,11 @@
  <button id="pay" type="button">Pay R18 with Paystack</button>
  <p id="msg" role="status"></p>
  <div id="keyDisplay" class="key-display" role="status" aria-live="polite"></div>
+ <div id="postPurchaseActions" class="post-purchase" hidden>
+     <button id="copyKeyBtn" type="button" class="secondary-btn">Copy licence key</button>
+     <a id="returnToGameLink" class="primary-link" href="/">Return to ShapeKeeper &amp; activate →</a>
+ </div>
 </main>
+</div>
 </body>
 </html>

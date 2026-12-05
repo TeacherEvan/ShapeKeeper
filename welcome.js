@@ -54,6 +54,7 @@ function initializePaymentSurface() {
     }
     adoptSessionLicence()
         .then(() => revalidateStoredLicense())
+        .then(() => initializePayShortcut())
         .catch((error) => console.warn('[welcome] licence settle failed:', error));
 }
 

@@ -11,13 +11,36 @@
 // (order id) and donate.html captures it via /api/paypal/capture-order.
 
 import { checkRateLimit } from '../lib/license-store.js';
-
-const PAYPAL_API = process.env.PAYPAL_API_URL || 'https://api-m.paypal.com'; // sandbox: api-m.sandbox.paypal.com
+import {
+    applySecurityHeaders,
+    applyCors,
+    getClientIp,
+    setRateLimitHeaders,
+    resolvePaypalApiBase,
+    resolveSiteOrigin,
+} from '../lib/http-security.js';
+import { logger } from '../lib/logger.js';
 
 // Tip sizes the donate page offers, hard-pinned server-side. A blocked
 // client value can never mint an arbitrary-amount order.
 const ALLOWED_TIP_AMOUNTS = new Set(['1.00', '3.00', '5.00', '10.00']);
 const DEFAULT_TIP = '3.00';
+const REF_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
+
+function isSafePaypalApproveUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl) return false;
+    try {
+        const parsed = new URL(rawUrl);
+        return (
+            parsed.protocol === 'https:' &&
+            parsed.username === '' &&
+            parsed.password === '' &&
+            /(^|\.)paypal\.com$/i.test(parsed.hostname)
+        );
+    } catch {
+        return false;
+    }
+}
 
 function normalizeTipAmount(raw) {
     // Accept "3", "3.0", "3.00" -> canonical two-decimal string.
@@ -27,56 +50,39 @@ function normalizeTipAmount(raw) {
     return ALLOWED_TIP_AMOUNTS.has(fixed) ? fixed : DEFAULT_TIP;
 }
 
-async function getAccessToken() {
+async function getAccessToken(apiBase) {
     const clientId = process.env.PAYPAL_CLIENT_ID;
     const clientSecret = process.env.PAYPAL_CLIENT_SECRET;
     const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
-    const res = await fetch(`${PAYPAL_API}/v1/oauth2/token`, {
+    const res = await fetch(`${apiBase}/v1/oauth2/token`, {
         method: 'POST',
         headers: {
             Authorization: `Basic ${auth}`,
             'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: 'grant_type=client_credentials',
+        redirect: 'error',
         signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) throw new Error(`PayPal auth ${res.status}`);
     const data = await res.json();
+    if (!data?.access_token) throw new Error('PayPal auth missing token');
     return data.access_token;
 }
 
 export default async function handler(req, res) {
-    // CORS
-    const origin = req.headers.origin;
-    const allowedOrigins = [
-        'https://shape-keeper.vercel.app',
-        'http://localhost:3000',
-        'http://localhost:5173',
-    ];
-    const corsOrigin = allowedOrigins.includes(origin) ? origin : allowedOrigins[0];
-
-    res.setHeader('Access-Control-Allow-Origin', corsOrigin);
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    res.setHeader('Vary', 'Origin');
+    applySecurityHeaders(res);
+    const cors = applyCors(req, res, 'POST, OPTIONS');
+    if (!cors.allowed) {
+        return res.status(403).json({ error: 'Origin not allowed' });
+    }
 
     if (req.method === 'OPTIONS') return res.status(204).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-    // Rate limit
-    const forwarded =
-        req.headers['x-forwarded-for']
-            ?.split(',')
-            .map((s) => s.trim())
-            .filter(Boolean) || [];
-    const ip =
-        req.headers['x-real-ip']?.trim() ||
-        forwarded[forwarded.length - 1] ||
-        req.socket?.remoteAddress ||
-        'unknown';
-    const rateLimit = checkRateLimit(ip, 10, 60_000);
-    res.setHeader('X-RateLimit-Limit', '10');
-    res.setHeader('X-RateLimit-Remaining', rateLimit.remaining.toString());
+    const ip = getClientIp(req);
+    const rateLimit = checkRateLimit(ip, 10, 60_000, 'paypal-create');
+    setRateLimitHeaders(res, 10, rateLimit);
     if (!rateLimit.allowed) return res.status(429).json({ error: 'Too many requests' });
 
     if (!process.env.PAYPAL_CLIENT_ID || !process.env.PAYPAL_CLIENT_SECRET) {
@@ -84,23 +90,25 @@ export default async function handler(req, res) {
     }
 
     const amount = normalizeTipAmount(req.body?.amount_usd ?? req.body?.amount);
-    const referenceId = String(req.body?.reference_id ?? '').slice(0, 100) || undefined;
+    const rawRef = typeof req.body?.reference_id === 'string' ? req.body.reference_id.trim() : '';
+    const referenceId = REF_ID_RE.test(rawRef) ? rawRef : undefined;
 
     try {
-        const accessToken = await getAccessToken();
+        const apiBase = resolvePaypalApiBase();
+        const accessToken = await getAccessToken(apiBase);
 
-        // return_url gets PayPal's {token} substitution — that token is the order
-        // id donate.html captures server-side on return. Without it an approved
-        // tip would stay uncaptured and PayPal auto-voids it after ~3 days.
-        const origin = corsOrigin || 'https://shape-keeper.vercel.app';
+        // return_url gets PayPal's ?token= order id — donate.html captures it
+        // server-side on return. Without capture an approved tip auto-voids after ~3 days.
+        const siteOrigin = resolveSiteOrigin(cors.origin);
 
-        const orderRes = await fetch(`${PAYPAL_API}/v2/checkout/orders`, {
+        const orderRes = await fetch(`${apiBase}/v2/checkout/orders`, {
             method: 'POST',
             headers: {
                 Authorization: `Bearer ${accessToken}`,
                 'Content-Type': 'application/json',
                 Accept: 'application/json',
             },
+            redirect: 'error',
             signal: AbortSignal.timeout(10_000),
             body: JSON.stringify({
                 intent: 'CAPTURE',
@@ -116,19 +124,22 @@ export default async function handler(req, res) {
                     brand_name: 'ShapeKeeper',
                     landing_page: 'NO_PREFERENCE',
                     user_action: 'PAY_NOW',
-                    return_url: `${origin}/donate.html?paypal=success`,
-                    cancel_url: `${origin}/donate.html?paypal=cancel`,
+                    return_url: `${siteOrigin}/donate.html?paypal=success`,
+                    cancel_url: `${siteOrigin}/donate.html?paypal=cancel`,
                 },
             }),
         });
 
         if (!orderRes.ok) {
-            const err = await orderRes.json();
-            throw new Error(`PayPal ${orderRes.status}: ${JSON.stringify(err)}`);
+            await orderRes.text().catch(() => '');
+            throw new Error(`PayPal ${orderRes.status}`);
         }
 
         const order = await orderRes.json();
         const approveLink = order.links?.find((l) => l.rel === 'approve')?.href;
+        if (!isSafePaypalApproveUrl(approveLink)) {
+            throw new Error('Invalid PayPal approve URL');
+        }
 
         return res.status(200).json({
             id: order.id,
@@ -137,7 +148,7 @@ export default async function handler(req, res) {
             approve_url: approveLink,
         });
     } catch (err) {
-        console.error('[paypal/create-order]', err);
+        logger.error('PayPal create-order error', { error: err?.message });
         return res.status(502).json({ error: 'Could not create PayPal order' });
     }
 }

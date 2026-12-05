@@ -28,6 +28,8 @@ const EXPECTED_KOBO = (): number | null => {
 };
 const MAX_VERIFY_BODY_BYTES = 4096;
 const MAX_WEBHOOK_BODY_BYTES = 65536;
+const MAX_CSP_REPORT_BYTES = 16384;
+const REF_SHAPE = /^[A-Za-z0-9_-]{6,64}$/;
 
 /**
  * Public endpoints have no authenticated caller, so bucket on a field read
@@ -70,6 +72,8 @@ async function consumePublicRateLimits(
                 status: 429,
                 headers: {
                     'Content-Type': 'application/json',
+                    'Cache-Control': 'no-store',
+                    'X-Content-Type-Options': 'nosniff',
                     'Retry-After': retryAfter,
                     ...cors(origin),
                 },
@@ -103,7 +107,13 @@ function cors(origin: string | null): Record<string, string> {
 function json(body: unknown, status: number, origin: string | null): Response {
     return new Response(JSON.stringify(body), {
         status,
-        headers: { 'Content-Type': 'application/json', ...cors(origin) },
+        headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+            Pragma: 'no-cache',
+            'X-Content-Type-Options': 'nosniff',
+            ...cors(origin),
+        },
     });
 }
 
@@ -257,8 +267,16 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
     try {
         const response = await fetch(`${PAYSTACK_API}${encodeURIComponent(reference)}`, {
             headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
+            redirect: 'error',
             signal: controller.signal,
         });
+        if (response.status === 400 || response.status === 404) {
+            return json(
+                { ok: false, reason: 'Payment reference not found or incomplete.' },
+                402,
+                origin
+            );
+        }
         if (!response.ok) throw new Error(`Paystack ${response.status}`);
         data = (await response.json()).data;
     } catch {
@@ -337,9 +355,16 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
     }
 
     const data = event?.data;
-    const reference = data?.reference;
-    if (typeof reference !== 'string') {
-        return new Response('ok', { status: 200 });
+    const rawRef =
+        event?.event === 'refund.processed'
+            ? data?.transaction_reference || data?.reference
+            : data?.reference;
+    const reference = typeof rawRef === 'string' ? rawRef.trim() : '';
+    if (!REF_SHAPE.test(reference)) {
+        return new Response('ok', {
+            status: 200,
+            headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+        });
     }
 
     const expectedKobo = EXPECTED_KOBO();
@@ -354,13 +379,16 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
             typeof data.customer?.email === 'string' ? data.customer.email : undefined,
             Number(data.amount)
         );
-    } else if (event.event === 'charge.refunded') {
+    } else if (event.event === 'charge.refunded' || event.event === 'refund.processed') {
         // Tombstone first: a refund can arrive before the licence exists.
         await ctx.runMutation(internal.licences.markRefunded, { reference });
         await ctx.runMutation(internal.licences.revokeByReference, { reference });
     }
 
-    return new Response('ok', { status: 200 });
+    return new Response('ok', {
+        status: 200,
+        headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+    });
 }
 const paystackWebhook = httpAction(paystackWebhookHandler);
 
@@ -372,9 +400,12 @@ export async function cspReportHandler(_ctx: any, request: Request): Promise<Res
         return new Response('Method Not Allowed', { status: 405 });
     }
     try {
-        const report = await request.json();
+        const raw = await request.text();
+        if (raw.length > MAX_CSP_REPORT_BYTES) {
+            return new Response(null, { status: 204 });
+        }
+        const report = JSON.parse(raw);
         // Log CSP violation to console (visible in Convex dashboard logs)
-        // In production, could also write to a dedicated cspReports table for alerting
         console.log('[CSP Violation]', JSON.stringify(report, null, 2));
     } catch (e) {
         console.error('[CSP Report Parse Error]', e);
@@ -411,7 +442,6 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
 
     try {
         let reference = '';
-        let email: string | undefined;
         let amountKobo: number | null = null;
         try {
             const raw = await request.text();
@@ -420,9 +450,6 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
             }
             const body = JSON.parse(raw);
             reference = typeof body.reference === 'string' ? body.reference.trim() : '';
-            if (typeof body.email === 'string' && body.email.trim().length > 3 && body.email.includes('@')) {
-                email = body.email.trim().slice(0, 200);
-            }
             if (typeof body.amountKobo === 'number' && Number.isFinite(body.amountKobo)) {
                 amountKobo = Math.min(Math.max(Math.round(body.amountKobo), 0), 10_000_000);
             }
@@ -448,7 +475,7 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
         return json({ ok: true, minted: !!r?.created, status: r?.status ?? 'active' }, 200, origin);
     } catch (e: any) {
         console.error('[bridge/record-licence] uncaught', String(e?.stack || e));
-        return json({ ok: false, stage: 'handler-threw', error: String(e?.message || e) }, 500, origin);
+        return json({ ok: false, reason: 'Internal error' }, 500, origin);
     }
 }
 const bridgeRecordLicence = httpAction(bridgeRecordLicenceHandler);
@@ -460,24 +487,29 @@ export async function bridgeRevokeLicenceHandler(ctx: any, request: Request): Pr
     if (request.method !== 'POST') return json({ ok: false, reason: 'Method not allowed' }, 405, origin);
     if (!(await bridgeTokenValid(request))) return json({ ok: false, reason: 'Invalid bridge token' }, 401, origin);
 
-    let reference = '';
     try {
-        const raw = await request.text();
-        if (raw.length > MAX_VERIFY_BODY_BYTES) return json({ ok: false, reason: 'Request too large' }, 413, origin);
-        const body = JSON.parse(raw);
-        reference = typeof body.reference === 'string' ? body.reference.trim() : '';
-    } catch {
-        return json({ ok: false, reason: 'Malformed request' }, 400, origin);
-    }
-    if (!/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
-        return json({ ok: false, reason: 'Invalid payment reference' }, 400, origin);
-    }
+        let reference = '';
+        try {
+            const raw = await request.text();
+            if (raw.length > MAX_VERIFY_BODY_BYTES) return json({ ok: false, reason: 'Request too large' }, 413, origin);
+            const body = JSON.parse(raw);
+            reference = typeof body.reference === 'string' ? body.reference.trim() : '';
+        } catch {
+            return json({ ok: false, reason: 'Malformed request' }, 400, origin);
+        }
+        if (!/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
+            return json({ ok: false, reason: 'Invalid payment reference' }, 400, origin);
+        }
 
-    // Tombstone first (webhook parity): an out-of-order late charge.success
-    // must never resurrect a refunded payment.
-    await ctx.runMutation(internal.licences.markRefunded, { reference });
-    await ctx.runMutation(internal.licences.revokeByReference, { reference });
-    return json({ ok: true, revoked: true }, 200, origin);
+        // Tombstone first (webhook parity): an out-of-order late charge.success
+        // must never resurrect a refunded payment.
+        await ctx.runMutation(internal.licences.markRefunded, { reference });
+        await ctx.runMutation(internal.licences.revokeByReference, { reference });
+        return json({ ok: true, revoked: true }, 200, origin);
+    } catch (e: any) {
+        console.error('[bridge/revoke-licence] uncaught', String(e?.stack || e));
+        return json({ ok: false, reason: 'Internal error' }, 500, origin);
+    }
 }
 const bridgeRevokeLicence = httpAction(bridgeRevokeLicenceHandler);
 

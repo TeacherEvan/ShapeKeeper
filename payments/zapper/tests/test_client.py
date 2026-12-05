@@ -81,6 +81,19 @@ class CreateSessionTests(unittest.TestCase):
         with self.assertRaises(ZapperError):
             client.create_session("order-1", 1800, "https://shop.example/api/zapper/webhook")
 
+    def test_rejects_localhost_prefix_spoof_in_config(self):
+        with self.assertRaises(ValueError):
+            ZapperConfig(
+                merchant_id="8712",
+                site_id="8727",
+                api_key="site-key",
+                notification_url="http://localhost.evil.example/webhook",
+                return_url="https://shape-keeper.vercel.app/",
+                cancel_url="https://shape-keeper.vercel.app/donate.html",
+                origin="https://shape-keeper.vercel.app",
+                licence_secret="test-secret",
+            )
+
 
 class GetPaymentTests(unittest.TestCase):
     def test_passes_session_id_as_query_parameter(self):

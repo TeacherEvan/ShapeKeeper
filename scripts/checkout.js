@@ -10,6 +10,65 @@
 // this file, so the globals are ready here. Fetching + evaluating config
 // text via a Function constructor would also be CSP-blocked ('unsafe-eval').
 
+const REF_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const REF_SHAPE = /^[A-Za-z0-9_-]{6,64}$/;
+
+function generateReference() {
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        const bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        let body = '';
+        for (const byte of bytes) body += REF_ALPHABET[byte % REF_ALPHABET.length];
+        return `SK-${body}`;
+    }
+    return 'sk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+function isSafeVerifyUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+    try {
+        const parsed = new URL(rawUrl.trim(), window.location.origin);
+        if (parsed.username !== '' || parsed.password !== '') return false;
+        if (parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/')) {
+            return true;
+        }
+        return parsed.protocol === 'https:' && parsed.hostname.endsWith('.convex.site');
+    } catch {
+        return false;
+    }
+}
+
+function presentVerifiedKey(key, reference, msg, keyDisplay) {
+    keyDisplay.textContent = 'Your licence key: ' + key;
+    keyDisplay.classList.add('show');
+    msg.textContent =
+        'Payment verified! Your unlock is already active in this tab — and the key above works if you play on another device.';
+    try {
+        sessionStorage.setItem('paystack_licence_key', key);
+        sessionStorage.setItem('paystack_licence_reference', reference);
+    } catch {
+        // Private browsing or blocked sessionStorage must not hide the key.
+    }
+    const actions = document.getElementById('postPurchaseActions');
+    const copyBtn = document.getElementById('copyKeyBtn');
+    if (actions) actions.hidden = false;
+    if (copyBtn && copyBtn.dataset.wired !== 'true') {
+        copyBtn.dataset.wired = 'true';
+        copyBtn.addEventListener('click', async () => {
+            try {
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    await navigator.clipboard.writeText(key);
+                    copyBtn.textContent = 'Copied!';
+                    return;
+                }
+            } catch {
+                // Fall through to manual-copy guidance.
+            }
+            copyBtn.textContent = 'Select and copy the key above';
+        });
+    }
+}
+
 function initPaystack() {
     const msg = document.getElementById('msg');
     const btn = document.getElementById('pay');
@@ -34,7 +93,7 @@ function initPaystack() {
         return;
     }
 
-    if (!verifyUrl) {
+    if (!isSafeVerifyUrl(verifyUrl)) {
         msg.textContent = 'Verification service missing. Payments are paused.';
         btn.disabled = true;
         return;
@@ -66,7 +125,7 @@ function initPaystack() {
                     email: email, // Required: Paystack cannot start a transaction without it
                     amount: amountKobo, // In kobo (1800 = R18.00)
                     currency: 'ZAR',
-                    ref: 'sk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+                    ref: generateReference(),
                     metadata: {
                         product: 'shapekeeper-unlock',
                         levels: '20-100',
@@ -108,14 +167,7 @@ function initPaystack() {
             if (!verifyRes.ok) throw new Error(data.reason || 'Verification failed');
 
             if (data.ok && data.key) {
-                keyDisplay.textContent = 'Your licence key: ' + data.key;
-                keyDisplay.classList.add('show');
-                msg.textContent =
-                    'Payment verified! Your unlock is already active in this tab — and the key above works if you play on another device.';
-                // Hand the licence to the game: on next load, UnlockGate's
-                // adoptSessionLicence() verifies + persists it to localStorage.
-                sessionStorage.setItem('paystack_licence_key', data.key);
-                sessionStorage.setItem('paystack_licence_reference', reference);
+                presentVerifiedKey(data.key, reference, msg, keyDisplay);
             } else {
                 throw new Error(data.reason || 'Payment could not be verified');
             }
@@ -160,7 +212,17 @@ function checkRedirectReference() {
     const msg = document.getElementById('msg');
     const keyDisplay = document.getElementById('keyDisplay');
     const verifyUrl = window.PAYSTACK_VERIFY_URL || '';
-    if (!msg || !verifyUrl) return;
+    if (!msg || !keyDisplay || !isSafeVerifyUrl(verifyUrl)) return;
+    if (!REF_SHAPE.test(reference)) {
+        msg.textContent = 'Invalid payment reference in URL.';
+        return;
+    }
+
+    try {
+        window.history.replaceState({}, document.title, window.location.pathname);
+    } catch {
+        // Ignore history restrictions.
+    }
 
     msg.textContent = 'Checking payment…';
     fetch(verifyUrl, {
@@ -168,16 +230,16 @@ function checkRedirectReference() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reference }),
     })
-        .then((r) => r.json())
-        .then((data) => {
-            if (data && data.ok && data.key) {
-                keyDisplay.textContent = 'Your licence key: ' + data.key;
-                keyDisplay.classList.add('show');
-                msg.textContent = 'Payment verified! Your unlock is already active in this tab.';
-                sessionStorage.setItem('paystack_licence_key', data.key);
-                sessionStorage.setItem('paystack_licence_reference', reference);
+        .then(async (r) => {
+            const data = await r.json().catch(() => null);
+            return { ok: r.ok, data };
+        })
+        .then(({ ok, data }) => {
+            if (ok && data && data.ok && data.key) {
+                presentVerifiedKey(data.key, reference, msg, keyDisplay);
             } else {
                 msg.textContent =
+                    (data && data.reason) ||
                     'Payment not confirmed yet. It can take a few seconds. Reference: ' + reference;
             }
         })

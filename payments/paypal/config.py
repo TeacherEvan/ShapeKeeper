@@ -8,10 +8,22 @@ is display-only, derived from PAYPAL_DISPLAY_RATE - never sent to PayPal.
 """
 
 import os
+import urllib.parse
 from dataclasses import dataclass, field
 from decimal import Decimal
 
 from payments.pricing import BASE_CURRENCY, BASE_PRICE_CENTS, display_price
+
+
+def _is_safe_endpoint_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(str(url))
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.scheme == "https" and bool(parsed.hostname):
+        return True
+    if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
+        return True
+    return False
 
 REQUIRED = (
     "PAYPAL_CLIENT_ID",
@@ -54,7 +66,7 @@ class PayPalConfig:
         if str(self.mode).lower() not in ("sandbox", "live"):
             raise ValueError(f"Unsupported PayPal mode: {self.mode}")
         for label, url in (("return_url", self.return_url), ("cancel_url", self.cancel_url)):
-            if not str(url).startswith(("https://", "http://localhost", "http://127.0.0.1")):
+            if not _is_safe_endpoint_url(url):
                 raise ValueError(f"Unsupported PayPal {label}: must use https or localhost")
         if str(self.currency).upper() not in SUPPORTED_CURRENCIES:
             raise ValueError(

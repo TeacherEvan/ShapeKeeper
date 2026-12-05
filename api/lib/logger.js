@@ -6,16 +6,35 @@
 const LOG_LEVELS = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
 const currentLevel = LOG_LEVELS[process.env.LOG_LEVEL?.toUpperCase()] ?? LOG_LEVELS.INFO;
 
+const SENSITIVE_KEY_RE = /secret|token|password|authorization|key$|email/i;
+const PRESERVED_KEYS = new Set(['keyHash', 'hasSignature', 'alertType']);
+
+function redactMeta(meta) {
+    if (!meta || typeof meta !== 'object') return {};
+    const out = {};
+    for (const [k, v] of Object.entries(meta)) {
+        if (!PRESERVED_KEYS.has(k) && SENSITIVE_KEY_RE.test(k)) {
+            out[k] = '[REDACTED]';
+        } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+            out[k] = redactMeta(v);
+        } else {
+            out[k] = v;
+        }
+    }
+    return out;
+}
+
 function log(level, message, meta = {}) {
     if (LOG_LEVELS[level] < currentLevel) return;
 
+    const safeMeta = redactMeta(meta);
     const entry = {
         timestamp: new Date().toISOString(),
         level,
         message,
-        ...meta,
+        ...safeMeta,
         // Vercel function metadata
-        requestId: meta.requestId || process.env.VERCEL_INVOCATION_ID,
+        requestId: safeMeta.requestId || process.env.VERCEL_INVOCATION_ID,
         region: process.env.VERCEL_REGION,
     };
 
@@ -30,31 +49,50 @@ function log(level, message, meta = {}) {
 
 async function alert(entry) {
     // Send to alerting endpoint (webhook, Slack, email, PagerDuty, etc.)
-    const alertUrl = process.env.ALERT_WEBHOOK_URL;
-    if (!alertUrl) return;
+    const rawUrl = process.env.ALERT_WEBHOOK_URL;
+    if (!rawUrl) return;
+
+    let alertUrl;
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') {
+            return;
+        }
+        alertUrl = parsed.href;
+    } catch {
+        return;
+    }
+
+    const alertPayload = { ...entry };
+    delete alertPayload.stack;
 
     try {
         await fetch(alertUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            redirect: 'error',
+            signal: AbortSignal.timeout(3000),
             body: JSON.stringify({
-                text: `🚨 ShapeKeeper Alert: ${entry.message}`,
+                text: `🚨 ShapeKeeper Alert: ${alertPayload.message}`,
                 blocks: [
-                    { type: 'section', text: { type: 'mrkdwn', text: `*${entry.message}*` } },
+                    {
+                        type: 'section',
+                        text: { type: 'mrkdwn', text: `*${alertPayload.message}*` },
+                    },
                     {
                         type: 'context',
                         elements: [
-                            { type: 'mrkdwn', text: `Level: ${entry.level}` },
-                            { type: 'mrkdwn', text: `Region: ${entry.region}` },
-                            { type: 'mrkdwn', text: `Request: ${entry.requestId}` },
-                            { type: 'mrkdwn', text: `Time: ${entry.timestamp}` },
+                            { type: 'mrkdwn', text: `Level: ${alertPayload.level}` },
+                            { type: 'mrkdwn', text: `Region: ${alertPayload.region}` },
+                            { type: 'mrkdwn', text: `Request: ${alertPayload.requestId}` },
+                            { type: 'mrkdwn', text: `Time: ${alertPayload.timestamp}` },
                         ],
                     },
                     {
                         type: 'section',
                         text: {
                             type: 'mrkdwn',
-                            text: `\`\`\`${JSON.stringify(entry, null, 2)}\`\`\``,
+                            text: `\`\`\`${JSON.stringify(alertPayload, null, 2)}\`\`\``,
                         },
                     },
                 ],

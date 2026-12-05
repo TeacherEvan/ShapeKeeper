@@ -124,7 +124,7 @@ class TestOrders(unittest.TestCase):
         transport = FakeTransport(
             [
                 (200, TOKEN),
-                (201, {"id": "ORDER-1", "links": [{"rel": "approve", "href": "https://approve.test"}]}),
+                (201, {"id": "ORDER-1", "links": [{"rel": "approve", "href": "https://www.sandbox.paypal.com/checkoutnow?token=ORDER-1"}]}),
             ]
         )
         client = PayPalClient(
@@ -132,7 +132,7 @@ class TestOrders(unittest.TestCase):
         )
         order = client.create_order("buyer-1")
         self.assertEqual(order["id"], "ORDER-1")
-        self.assertEqual(order["approve_url"], "https://approve.test")
+        self.assertEqual(order["approve_url"], "https://www.sandbox.paypal.com/checkoutnow?token=ORDER-1")
         body = json.loads(transport.calls[1]["body"])
         unit = body["purchase_units"][0]
         self.assertEqual(unit["amount"], {"currency_code": "USD", "value": "1.00"})
@@ -142,7 +142,7 @@ class TestOrders(unittest.TestCase):
         transport = FakeTransport(
             [
                 (200, TOKEN),
-                (201, {"id": "ORDER-2", "links": [{"rel": "approve", "href": "https://approve.test/2"}]}),
+                (201, {"id": "ORDER-2", "links": [{"rel": "approve", "href": "https://www.sandbox.paypal.com/checkoutnow?token=ORDER-2"}]}),
             ]
         )
         cfg = PayPalConfig.from_env(

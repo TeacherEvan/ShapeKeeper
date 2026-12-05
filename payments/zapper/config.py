@@ -4,6 +4,7 @@ All secrets come from the environment; no key is ever written to the repo.
 """
 
 import os
+import urllib.parse
 from dataclasses import dataclass, field
 
 REQUIRED = (
@@ -12,6 +13,17 @@ REQUIRED = (
     "ZAPPER_API_KEY",
     "ZAPPER_LICENCE_SECRET",
 )
+
+
+def _is_safe_endpoint_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(str(url))
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.scheme == "https" and bool(parsed.hostname):
+        return True
+    if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -36,7 +48,7 @@ class ZapperConfig:
             ("origin", self.origin),
             ("notification_url", self.notification_url),
         ):
-            if not str(url).startswith(("https://", "http://localhost", "http://127.0.0.1")):
+            if not _is_safe_endpoint_url(url):
                 raise ValueError(f"Unsupported Zapper {label}: must use https or localhost")
 
     @classmethod

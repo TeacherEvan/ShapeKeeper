@@ -56,6 +56,7 @@ class RateLimiter:
 class CheckoutServer(ThreadingHTTPServer):
     service: PaymentService
     limiter: RateLimiter
+    order_limiter: RateLimiter
 
 
 class CheckoutHandler(BaseHTTPRequestHandler):
@@ -65,12 +66,18 @@ class CheckoutHandler(BaseHTTPRequestHandler):
     def service(self) -> PaymentService:
         return self.server.service  # type: ignore[attr-defined]
 
+    def _security_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+
     def _json(self, status, payload):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._security_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -81,8 +88,9 @@ class CheckoutHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; style-src 'unsafe-inline'; script-src 'self'",
+            "default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
         )
+        self._security_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -91,6 +99,7 @@ class CheckoutHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/javascript; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._security_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -112,6 +121,9 @@ class CheckoutHandler(BaseHTTPRequestHandler):
         if parsed.path == "/checkout.js":
             return self._js((ROOT / "checkout.js").read_bytes())
         if parsed.path == "/api/order":
+            client_ip = self.client_address[0]
+            if not self.server.order_limiter.allow(client_ip):  # type: ignore[attr-defined]
+                return self._json(429, {"error": "Too many order status attempts"})
             query = urllib.parse.parse_qs(parsed.query)
             try:
                 result = self.service.order_status(
@@ -138,10 +150,21 @@ class CheckoutHandler(BaseHTTPRequestHandler):
             return self._json(400, {"error": str(exc)})
         return self._json(404, {"error": "Not found"})
 
+    def log_request(self, code="-", size="-"):
+        # Never pass raw self.requestline (contains ?id=...&claim=...) to BaseHTTPRequestHandler
+        # formatting, because Python 3.14 _colorize_request reads self.requestline when
+        # _log_request_info is set.
+        sanitized_path = self.path.split("?", 1)[0]
+        method = getattr(self, "command", "-") or "-"
+        self._log_request_info = None
+        self.log_message('"%s %s" %s %s', method, sanitized_path, str(code), str(size))
+
     def log_message(self, format, *args):  # noqa: A002 - base-class signature
         # Never log query strings: claim tokens ride there.
-        path = self.path.split("?", 1)[0]
-        super().log_message(format, path, *args[1:])
+        sanitized_args = tuple(
+            arg.split("?", 1)[0] if isinstance(arg, str) and "?" in arg else arg for arg in args
+        )
+        super().log_message(format, *sanitized_args)
 
 
 def build_server(config=None, service=None, host="127.0.0.1", port=8001):
@@ -150,6 +173,7 @@ def build_server(config=None, service=None, host="127.0.0.1", port=8001):
     server = CheckoutServer((host, port), CheckoutHandler)
     server.service = service
     server.limiter = RateLimiter()
+    server.order_limiter = RateLimiter(limit=30, window=CHECKOUT_WINDOW_SECONDS)
     return server
 
 

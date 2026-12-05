@@ -11,6 +11,8 @@
  * CSP-safe: no inline styles or handlers; CSS lives in styles/unlock.css.
  */
 
+import { LevelsProgress } from './LevelsProgress.js';
+import { getDonationUrl } from './DonationPrompt.js';
 import { getCheckoutUrl, getPriceLabel, isPaywallEnabled } from './UnlockGate.js';
 
 export function initializePayShortcut() {
@@ -20,19 +22,15 @@ export function initializePayShortcut() {
     const unlockLink = document.getElementById('payShortcutUnlock');
     const tipLink = document.getElementById('payShortcutTip');
 
-    const tipHref =
-        typeof window !== 'undefined' &&
-        typeof window.DONATION_URL === 'string' &&
-        window.DONATION_URL
-            ? window.DONATION_URL
-            : 'donate.html';
+    const tipHref = getDonationUrl() || 'donate.html';
     if (tipLink) {
         tipLink.href = tipHref;
         tipLink.hidden = false;
     }
 
     if (unlockLink) {
-        const checkoutUrl = isPaywallEnabled() ? getCheckoutUrl() : '';
+        const checkoutUrl =
+            isPaywallEnabled() && !LevelsProgress.isEntitled() ? getCheckoutUrl() : '';
         if (checkoutUrl) {
             unlockLink.href = checkoutUrl;
             const price = getPriceLabel();
@@ -43,8 +41,7 @@ export function initializePayShortcut() {
             unlockLink.title = `Unlock every level: ${price || 'one small payment'}`;
             unlockLink.hidden = false;
         } else {
-            // No live checkout: hide the unlock link entirely, keep the tip.
-            // A dead buy button on the dashboard is worse than none.
+            // No live checkout or already entitled: hide the unlock link, keep the tip.
             unlockLink.hidden = true;
         }
     }
@@ -53,6 +50,6 @@ export function initializePayShortcut() {
     return {
         initialized: true,
         paywall: isPaywallEnabled(),
-        checkoutUrl: isPaywallEnabled() ? getCheckoutUrl() : '',
+        checkoutUrl: isPaywallEnabled() && !LevelsProgress.isEntitled() ? getCheckoutUrl() : '',
     };
 }

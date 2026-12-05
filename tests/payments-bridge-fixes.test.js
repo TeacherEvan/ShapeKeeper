@@ -1,12 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import {
-    bridgeRecordLicenceHandler,
-    bridgeRevokeLicenceHandler,
-    verifyPaymentHandler,
-} from '../convex/http.ts';
 import { deriveLicenceKey } from '../convex/derive.ts';
 import { LevelsProgress } from '../src/ui/LevelsProgress.js';
-import { revalidateStoredLicense } from '../src/ui/UnlockGate.js';
+import { LICENSE_STORAGE_KEY, revalidateStoredLicense } from '../src/ui/UnlockGate.js';
 import captureOrderHandler from '../api/paypal/capture-order.js';
 
 function createRes() {
@@ -150,7 +145,7 @@ describe('Wave 2 payment & bridge regression gates', () => {
 
         LevelsProgress.setEntitled(true);
         localStorage.setItem(
-            'shapekeeper_paystack_licence_v1',
+            LICENSE_STORAGE_KEY,
             JSON.stringify({ key: 'SK-ABCD-EFGH-JKLM-NPQR' })
         );
         window.PAYWALL_ENABLED = true;
@@ -159,6 +154,7 @@ describe('Wave 2 payment & bridge regression gates', () => {
             vi.fn(async () => ({ ok: false, status: 503 }))
         );
         const reval = await revalidateStoredLicense();
+        expect(global.fetch).toHaveBeenCalledTimes(1);
         expect(reval.checked).toBe(false);
         expect(LevelsProgress.isEntitled()).toBe(true);
         window.PAYWALL_ENABLED = false;

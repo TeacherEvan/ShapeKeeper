@@ -197,7 +197,7 @@ def create_donation_order(
         (link.get("href") for link in payload.get("links", []) if link.get("rel") == "approve"),
         None,
     )
-    if not payload.get("id") or not approve:
+    if not payload.get("id") or not PayPalClient._is_safe_approve_url(approve):
         raise DonationError("incomplete_order_response")
 
     return {

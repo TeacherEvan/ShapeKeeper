@@ -127,6 +127,24 @@ class HttpFlowTests(unittest.TestCase):
         self.assertEqual(paid["status"], "paid")
         self.assertTrue(paid["licenceKey"].startswith("SK-"))
 
+    def test_order_endpoint_sets_security_headers_and_redacts_claim_from_logs(self):
+        import io
+        import contextlib
+
+        _, checkout = request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
+        stderr_buf = io.StringIO()
+        with contextlib.redirect_stderr(stderr_buf):
+            req = urllib.request.Request(
+                self.base + f"/api/order?id={checkout['orderId']}&claim={checkout['claimToken']}"
+            )
+            with urllib.request.urlopen(req, timeout=5) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+                self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+                self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
+                self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+        self.assertNotIn(checkout["claimToken"], stderr_buf.getvalue())
+
     def test_documented_string_payment_status_pays_over_http(self):
         _, checkout = request(self.base, "/api/checkout", {"productId": "shapekeeper-unlock"})
         notification = {

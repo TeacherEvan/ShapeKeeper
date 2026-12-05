@@ -86,20 +86,54 @@ async function kvSet(key, value) {
     }
 }
 
-export async function mintLicence(reference, email, amountKobo) {
+export function getExpectedKobo() {
+    const raw = process.env.PAYSTACK_AMOUNT_KOBO;
+    if (raw === undefined || raw === null || String(raw).trim() === '') {
+        return EXPECTED_KOBO;
+    }
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function getExpectedCurrency() {
+    return String(process.env.PAYSTACK_CURRENCY || EXPECTED_CURRENCY).toUpperCase();
+}
+
+function isValidBridgeUrl(rawUrl) {
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.username !== '' || parsed.password !== '') return false;
+        if (parsed.protocol === 'https:') return true;
+        if (
+            process.env.VERCEL_ENV !== 'production' &&
+            parsed.protocol === 'http:' &&
+            (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+        ) {
+            return true;
+        }
+        return false;
+    } catch {
+        return false;
+    }
+}
+
+export async function mintLicence(reference, _email, amountKobo) {
     const isRefunded = await kvGet(`${REFUNDED_PREFIX}${reference}`);
     if (isRefunded) return { key: '', created: false, status: 'refunded' };
 
+    const secret = process.env.PAYSTACK_SECRET_KEY ?? '';
     const existingRef = await kvGet(`${REF_PREFIX}${reference}`);
     if (existingRef) {
         const existing = await kvGet(`${KEY_PREFIX}${existingRef}`);
         if (existing?.status === 'revoked') return { key: '', created: false, status: 'revoked' };
-        if (existing?.key) {
-            return { key: existing.key, created: false, status: 'active' };
+        if (existing) {
+            const key = existing.key || (secret ? await deriveLicenceKey(reference, secret) : '');
+            if (key) {
+                return { key, created: false, status: 'active' };
+            }
         }
     }
 
-    const secret = process.env.PAYSTACK_SECRET_KEY ?? '';
     let newKey;
     if (secret) {
         newKey = await deriveLicenceKey(reference, secret);
@@ -112,10 +146,9 @@ export async function mintLicence(reference, email, amountKobo) {
     }
     const kHash = await keyHash(newKey);
     const licence = {
-        key: newKey,
+        ...(secret ? {} : { key: newKey }),
         keyHash: kHash,
         reference,
-        email,
         amountKobo,
         status: 'active',
         createdAt: Date.now(),
@@ -138,17 +171,20 @@ export async function mintLicence(reference, email, amountKobo) {
  * failures are logged, never thrown — the buyer's response must not depend
  * on Convex availability.
  */
-export async function persistBridge(reference, amountKobo, email) {
+export async function persistBridge(reference, amountKobo, _email) {
     const url = (process.env.CONVEX_BRIDGE_URL || '').trim();
     const token = (process.env.CONVEX_BRIDGE_TOKEN || '').trim();
     if (!url || !token) return { bridged: false, reason: 'bridge not configured' };
+    if (token.length < 32) return { bridged: false, reason: 'invalid bridge token' };
+    if (!isValidBridgeUrl(url)) return { bridged: false, reason: 'invalid bridge url' };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
         const res = await fetch(`${url.replace(/\/$/, '')}/bridge/record-licence`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-bridge-token': token },
-            body: JSON.stringify({ reference, amountKobo, email: email || undefined }),
+            body: JSON.stringify({ reference, amountKobo }),
+            redirect: 'error',
             signal: controller.signal,
         });
         const data = await res.json().catch(() => ({}));
@@ -171,6 +207,8 @@ export async function persistBridgeRevoke(reference) {
     const url = (process.env.CONVEX_BRIDGE_URL || '').trim();
     const token = (process.env.CONVEX_BRIDGE_TOKEN || '').trim();
     if (!url || !token) return { bridged: false, reason: 'bridge not configured' };
+    if (token.length < 32) return { bridged: false, reason: 'invalid bridge token' };
+    if (!isValidBridgeUrl(url)) return { bridged: false, reason: 'invalid bridge url' };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
@@ -178,6 +216,7 @@ export async function persistBridgeRevoke(reference) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-bridge-token': token },
             body: JSON.stringify({ reference }),
+            redirect: 'error',
             signal: controller.signal,
         });
         const data = await res.json().catch(() => ({}));
@@ -245,7 +284,7 @@ const RATE_WINDOW_MS = 60_000; // 1 minute
 const RATE_MAX = 30; // 30 requests/min per IP
 const MAX_RATE_LIMIT_ENTRIES = 5000;
 
-export function checkRateLimit(ip, max = RATE_MAX, windowMs = RATE_WINDOW_MS) {
+export function checkRateLimit(ip, max = RATE_MAX, windowMs = RATE_WINDOW_MS, bucket = 'default') {
     const now = Date.now();
     if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
         for (const [k, v] of rateLimitMap) {
@@ -256,7 +295,7 @@ export function checkRateLimit(ip, max = RATE_MAX, windowMs = RATE_WINDOW_MS) {
             if (oldest !== undefined) rateLimitMap.delete(oldest);
         }
     }
-    const key = `${RATE_PREFIX}${ip}`;
+    const key = `${RATE_PREFIX}${bucket}:${ip}`;
     const entry = rateLimitMap.get(key) || { count: 0, windowStart: now };
 
     if (now - entry.windowStart > windowMs) {

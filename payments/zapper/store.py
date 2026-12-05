@@ -48,15 +48,12 @@ class OrderStore:
 
     def create(self, order_id, product_id, amount_cents, claim_hash, session_id=""):
         with self._lock:
-            self._conn.execute(
-                "INSERT INTO orders (order_id, product_id, amount_cents, session_id, claim_hash, status, created_at) "
-                "VALUES (?, ?, ?, ?, ?, 'pending', ?)",
-                (order_id, product_id, int(amount_cents), session_id, claim_hash, _utc_now()),
-            )
-            self._conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_orders_session_id ON orders(session_id)"
-        )
-        self._conn.commit()
+            with self._conn:
+                self._conn.execute(
+                    "INSERT INTO orders (order_id, product_id, amount_cents, session_id, claim_hash, status, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+                    (order_id, product_id, int(amount_cents), session_id, claim_hash, _utc_now()),
+                )
 
     def get(self, order_id):
         with self._lock:

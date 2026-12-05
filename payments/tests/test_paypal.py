@@ -74,6 +74,10 @@ class ConfigTests(unittest.TestCase):
         config = PayPalConfig.from_env(env)
         self.assertEqual(config.base_url, "https://api-m.paypal.com")
 
+    def test_rejects_localhost_prefix_spoof_in_return_url(self):
+        with self.assertRaises(ValueError):
+            make_config(return_url="http://localhost.evil.example/return")
+
 
 class ClientTests(unittest.TestCase):
     def test_token_request_uses_basic_auth_and_client_credentials(self):

@@ -100,6 +100,8 @@ class UrllibTransport:
         else:
             data = b""
 
+        if not str(url).startswith("https://"):
+            raise PayPalError("PayPal URL must use HTTPS")
         request = urllib.request.Request(url, data=data, headers=final_headers, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
@@ -183,9 +185,22 @@ class PayPalClient:
             (link.get("href") for link in payload.get("links", []) if link.get("rel") == "approve"),
             None,
         )
-        if not payload.get("id") or not approve:
+        if not payload.get("id") or not self._is_safe_approve_url(approve):
             raise PayPalError("incomplete_order_response")
         return {"id": str(payload["id"]), "approve_url": str(approve)}
+
+    @staticmethod
+    def _is_safe_approve_url(raw_url: Any) -> bool:
+        if not isinstance(raw_url, str) or not raw_url:
+            return False
+        parsed = urllib.parse.urlparse(raw_url)
+        host = (parsed.hostname or "").lower()
+        return (
+            parsed.scheme == "https"
+            and parsed.username is None
+            and parsed.password is None
+            and (host == "paypal.com" or host.endswith(".paypal.com"))
+        )
 
     def capture_order(self, order_id: str) -> dict[str, Any]:
         safe_id = urllib.parse.quote(str(order_id), safe="")

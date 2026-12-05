@@ -63,13 +63,16 @@
                 credentials: 'same-origin',
                 body: JSON.stringify({ amount_usd: amount, reference_id: reference }),
             });
+            if (response.status === 503) throw new Error('not_configured');
             if (!response.ok) throw new Error('endpoint_failed');
             const data = await response.json();
             if (!validPaypalUrl(data.approve_url)) throw new Error('bad_redirect');
             window.location.assign(data.approve_url);
-        } catch (_) {
+        } catch (err) {
             status.textContent =
-                'Could not open PayPal just now. The game remains free — please try again later.';
+                err && err.message === 'not_configured'
+                    ? 'PayPal tips are not enabled on this server yet — Wise tips beside it work right now.'
+                    : 'Could not open PayPal just now. The game remains free — please try again later.';
             button.disabled = false;
         }
     });
