@@ -171,6 +171,7 @@ describe('convex/games/rematch', () => {
         expect(roomPatch).toBeDefined();
         expect(roomPatch!.status).toBe('playing');
         expect(roomPatch!.currentPlayerIndex).toBe(0);
+        expect(roomPatch!.completedSquareCount).toBe(0);
         expect(roomPatch!.rematchVotes).toEqual([]);
         expect(roomPatch!.turnEndTime).toBeGreaterThan(Date.now() - 1000);
         expect(ctx.scheduler.runAt).toHaveBeenCalled();

@@ -12,6 +12,10 @@
         currentRoomId: null,
         currentSubscription: null,
         gameStateSubscription: null,
+        openLobbiesSubscription: null,
+        connectionStateUnsub: null,
+        networkOnlineListener: null,
+        networkOfflineListener: null,
         connectionState: 'disconnected',
         connectionStateListeners: [],
         activeSubscriptions: new Set(),
@@ -27,7 +31,13 @@
             const oldState = state.connectionState;
             state.connectionState = newState;
             console.log(`[Convex] Connection state: ${oldState} → ${newState}`);
-            state.connectionStateListeners.forEach((listener) => listener(newState, oldState));
+            state.connectionStateListeners.forEach((listener) => {
+                try {
+                    listener(newState, oldState);
+                } catch (err) {
+                    console.error('[Convex] Connection state listener error:', err);
+                }
+            });
         }
     }
 
@@ -61,9 +71,17 @@
 
         setConnectionState('connecting');
 
+        let client = null;
         try {
-            state.convexClient = new ConvexClient(CONVEX_URL);
-            state.sessionId = localStorage.getItem('shapekeeper_session_id');
+            client = new ConvexClient(CONVEX_URL, { unsavedChangesWarning: false });
+
+            if (!state.sessionId) {
+                try {
+                    state.sessionId = windowObject.localStorage?.getItem('shapekeeper_session_id');
+                } catch {
+                    state.sessionId = null;
+                }
+            }
             if (!state.sessionId) {
                 const randomBytes = new Uint8Array(8);
                 windowObject.crypto.getRandomValues(randomBytes);
@@ -71,14 +89,50 @@
                     byte.toString(16).padStart(2, '0')
                 ).join('');
                 state.sessionId = 'session_' + Date.now() + '_' + randomSuffix;
-                localStorage.setItem('shapekeeper_session_id', state.sessionId);
+                try {
+                    windowObject.localStorage?.setItem('shapekeeper_session_id', state.sessionId);
+                } catch {
+                    // Storage-blocked browsers keep sessionId in memory for this tab
+                }
             }
 
-            setConnectionState('connected');
+            state.convexClient = client;
+
+            if (typeof client.subscribeToConnectionState === 'function') {
+                state.connectionStateUnsub = client.subscribeToConnectionState((cs) => {
+                    if (cs?.isWebSocketConnected) {
+                        setConnectionState('connected');
+                    } else if (cs?.hasEverConnected) {
+                        setConnectionState(cs.connectionRetries >= 3 ? 'disconnected' : 'reconnecting');
+                    }
+                });
+            } else {
+                setConnectionState('connected');
+            }
+
+            if (typeof windowObject.addEventListener === 'function') {
+                state.networkOfflineListener = () => setConnectionState('reconnecting');
+                state.networkOnlineListener = () => {
+                    if (state.convexClient && typeof state.convexClient.subscribeToConnectionState !== 'function') {
+                        setConnectionState('connected');
+                    }
+                };
+                windowObject.addEventListener('offline', state.networkOfflineListener);
+                windowObject.addEventListener('online', state.networkOnlineListener);
+            }
+
             console.log('[Convex] Client initialized');
             return state.convexClient;
         } catch (error) {
             console.error('[Convex] Failed to initialize client:', error);
+            if (client && typeof client.close === 'function') {
+                try {
+                    client.close();
+                } catch {
+                    // ignore
+                }
+            }
+            state.convexClient = null;
             setConnectionState('disconnected');
             return null;
         }
@@ -91,21 +145,24 @@
         return state.sessionId;
     }
 
+    function safeUnsubscribe(fn) {
+        if (typeof fn !== 'function') return;
+        try {
+            fn();
+        } catch (err) {
+            console.error('[Convex] Error unsubscribing:', err);
+        }
+    }
+
     function cleanupRoomResources() {
         if (state.currentSubscription) {
-            state.currentSubscription();
+            safeUnsubscribe(state.currentSubscription);
             state.activeSubscriptions.delete(state.currentSubscription);
             state.currentSubscription = null;
         }
 
-        if (state.openLobbiesSubscription) {
-            state.openLobbiesSubscription();
-            state.activeSubscriptions.delete(state.openLobbiesSubscription);
-            state.openLobbiesSubscription = null;
-        }
-
         if (state.gameStateSubscription) {
-            state.gameStateSubscription();
+            safeUnsubscribe(state.gameStateSubscription);
             state.activeSubscriptions.delete(state.gameStateSubscription);
             state.gameStateSubscription = null;
         }
@@ -129,12 +186,29 @@
         console.log('[Convex] Closing connection and cleaning up resources');
         cleanupRoomResources();
 
-        state.activeSubscriptions.forEach((unsubscribe) => {
-            try {
-                unsubscribe();
-            } catch (error) {
-                console.error('[Convex] Error unsubscribing:', error);
+        if (state.openLobbiesSubscription) {
+            safeUnsubscribe(state.openLobbiesSubscription);
+            state.activeSubscriptions.delete(state.openLobbiesSubscription);
+            state.openLobbiesSubscription = null;
+        }
+
+        if (state.connectionStateUnsub) {
+            safeUnsubscribe(state.connectionStateUnsub);
+            state.connectionStateUnsub = null;
+        }
+        if (typeof windowObject.removeEventListener === 'function') {
+            if (state.networkOfflineListener) {
+                windowObject.removeEventListener('offline', state.networkOfflineListener);
+                state.networkOfflineListener = null;
             }
+            if (state.networkOnlineListener) {
+                windowObject.removeEventListener('online', state.networkOnlineListener);
+                state.networkOnlineListener = null;
+            }
+        }
+
+        state.activeSubscriptions.forEach((unsubscribe) => {
+            safeUnsubscribe(unsubscribe);
         });
         state.activeSubscriptions.clear();
 
@@ -153,7 +227,9 @@
 
     function resetConnection() {
         console.log('[Convex] Resetting connection');
+        const preservedRoomId = state.currentRoomId;
         closeConnection();
+        state.currentRoomId = preservedRoomId;
         setConnectionState('reconnecting');
         return initConvex();
     }
@@ -168,7 +244,7 @@
             return await client.mutation(apiRef, args);
         } catch (error) {
             console.error(`[Convex] Error ${actionName}:`, error);
-            return { error: error.message };
+            return { error: (error && error.message) || String(error || 'Unknown mutation error') };
         }
     }
 

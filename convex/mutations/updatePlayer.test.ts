@@ -7,10 +7,11 @@ interface MockPlayer {
     color?: string;
 }
 
-function makeDb(player: MockPlayer | null = null) {
+function makeDb(player: MockPlayer | null = null, roomStatus = 'lobby') {
     const store = new Map<string, any>();
     const patches: any[] = [];
     return {
+        get: vi.fn(async (id: string) => (id === 'r1' ? { _id: 'r1', status: roomStatus } : null)),
         query: vi.fn((tableName?: string) => {
             if (tableName === 'rateLimits') {
                 return {
@@ -151,5 +152,17 @@ describe('mutations/updatePlayer', () => {
             error: 'Rate limit exceeded',
             resetMs: expect.any(Number),
         });
+    });
+
+    it('rejects updates when room is missing or already playing', async () => {
+        const ctxMissing: any = { db: { ...makeDb({ _id: 'p1' }), get: vi.fn(async () => null) } };
+        expect(
+            await (updatePlayer as any)._handler(ctxMissing, { roomId: 'r1', sessionId: 's1', name: 'X' })
+        ).toEqual({ error: 'Room not found' });
+
+        const ctxPlaying: any = { db: makeDb({ _id: 'p1' }, 'playing') };
+        expect(
+            await (updatePlayer as any)._handler(ctxPlaying, { roomId: 'r1', sessionId: 's1', name: 'X' })
+        ).toEqual({ error: 'Cannot update player settings after game started' });
     });
 });

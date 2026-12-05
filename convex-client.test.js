@@ -180,6 +180,7 @@ describe('Subscription Lifecycle Integration', () => {
         expect(client.onUpdate).toHaveBeenCalledWith(
             'rooms:getRoom',
             { roomId: 'room_xyz', sessionId: expect.any(String) },
+            expect.any(Function),
             expect.any(Function)
         );
     });
@@ -187,27 +188,31 @@ describe('Subscription Lifecycle Integration', () => {
     it('unsubscribes the previous room subscription when a new one is opened', () => {
         window.ShapeKeeperConvex.initConvex();
         window.ShapeKeeperConvex.setCurrentRoomId('room_a');
-        const unsub1 = window.ShapeKeeperConvex.subscribeToRoom(() => {});
+        window.ShapeKeeperConvex.subscribeToRoom(() => {});
         const client = window.ShapeKeeperConvexShared.state.convexClient;
+        const rawUnsub1 = client.onUpdate.mock.results[0].value;
         expect(client.onUpdate).toHaveBeenCalledTimes(1);
 
         window.ShapeKeeperConvex.setCurrentRoomId('room_b');
-        const unsub2 = window.ShapeKeeperConvex.subscribeToRoom(() => {});
-        // The first subscription's unsubscribe fn was invoked.
-        expect(unsub1).toHaveBeenCalledTimes(1);
+        window.ShapeKeeperConvex.subscribeToRoom(() => {});
+        const rawUnsub2 = client.onUpdate.mock.results[1].value;
+        // The first subscription's underlying unsubscribe fn was invoked.
+        expect(rawUnsub1).toHaveBeenCalledTimes(1);
         // Exactly one active subscription remains.
         expect(window.ShapeKeeperConvexShared.state.activeSubscriptions.size).toBe(1);
-        expect(unsub2).toHaveBeenCalledTimes(0);
+        expect(rawUnsub2).toHaveBeenCalledTimes(0);
     });
 
     it('clears all active subscriptions on closeConnection', () => {
         window.ShapeKeeperConvex.initConvex();
         window.ShapeKeeperConvex.setCurrentRoomId('room_a');
-        const unsub = window.ShapeKeeperConvex.subscribeToRoom(() => {});
+        window.ShapeKeeperConvex.subscribeToRoom(() => {});
+        const client = window.ShapeKeeperConvexShared.state.convexClient;
+        const rawUnsub = client.onUpdate.mock.results[0].value;
 
         window.ShapeKeeperConvex.closeConnection();
         expect(window.ShapeKeeperConvexShared.state.activeSubscriptions.size).toBe(0);
-        expect(unsub).toHaveBeenCalledTimes(1);
+        expect(rawUnsub).toHaveBeenCalledTimes(1);
     });
 
     it('delivers game state updates when turnEndTime or rematchVoteCount changes and preserves queued updates', () => {

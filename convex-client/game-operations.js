@@ -7,24 +7,13 @@
         return;
     }
 
-    function getHostTokenForCurrentRoom() {
-        if (!shared.getHostToken) return undefined;
-        return shared.getHostToken(shared.state.currentRoomId) || undefined;
+    function getHostTokenForRoom(roomId) {
+        if (!shared.getHostToken || !roomId) return undefined;
+        return shared.getHostToken(roomId) || undefined;
     }
 
-    /**
-     * Bootstraps the host token before a token-gated mutation. A player promoted
-     * to host in the lobby can reach these wrappers before the one-time claim
-     * completes, and after the legacy cutover sessionId alone is not enough.
-     * `claimHostToken()` is idempotent and caches the token it returns, but we
-     * also prefer a token from the claim result directly (tests may stub it).
-     *
-     * Returns `{ claimError }` when the mutation must be skipped, otherwise
-     * `{ hostToken }`. 'Host token already issued' is benign: an older tab may
-     * still hold the cached token and can proceed on the legacy path.
-     */
-    async function prepareHostToken() {
-        const claimResult = await window.ShapeKeeperConvex?.claimHostToken?.();
+    async function prepareHostToken(roomId) {
+        const claimResult = await windowObject.ShapeKeeperConvex?.claimHostToken?.(roomId);
         const claimError =
             claimResult &&
             typeof claimResult.error === 'string' &&
@@ -37,7 +26,7 @@
             claimResult && typeof claimResult.hostToken === 'string' && claimResult.hostToken
                 ? claimResult.hostToken
                 : undefined;
-        return { hostToken: claimedToken || getHostTokenForCurrentRoom() };
+        return { hostToken: claimedToken || getHostTokenForRoom(roomId) };
     }
 
     async function drawLine(lineKey, opts = {}) {
@@ -51,7 +40,7 @@
                 roomId: shared.state.currentRoomId,
                 sessionId: shared.getSessionId(),
                 lineKey,
-                clientSentAt: opts.clientSentAt,
+                clientSentAt: opts?.clientSentAt,
             },
             'drawing line'
         );
@@ -108,17 +97,21 @@
     }
 
     async function endGame() {
-        if (!shared.state.currentRoomId) {
+        const roomId = shared.state.currentRoomId;
+        if (!roomId) {
             return { error: 'Not in a room' };
         }
 
-        const prepared = await prepareHostToken();
+        const prepared = await prepareHostToken(roomId);
         if (prepared.claimError) return prepared.claimError;
+        if (shared.state.currentRoomId !== roomId) {
+            return { error: 'Not in a room' };
+        }
 
         return shared.runMutation(
             shared.api.games.endGame,
             {
-                roomId: shared.state.currentRoomId,
+                roomId,
                 sessionId: shared.getSessionId(),
                 hostToken: prepared.hostToken,
             },
@@ -127,17 +120,21 @@
     }
 
     async function resetGame() {
-        if (!shared.state.currentRoomId) {
+        const roomId = shared.state.currentRoomId;
+        if (!roomId) {
             return { error: 'Not in a room' };
         }
 
-        const prepared = await prepareHostToken();
+        const prepared = await prepareHostToken(roomId);
         if (prepared.claimError) return prepared.claimError;
+        if (shared.state.currentRoomId !== roomId) {
+            return { error: 'Not in a room' };
+        }
 
         return shared.runMutation(
             shared.api.games.resetGame,
             {
-                roomId: shared.state.currentRoomId,
+                roomId,
                 sessionId: shared.getSessionId(),
                 hostToken: prepared.hostToken,
             },
@@ -146,17 +143,21 @@
     }
 
     async function populateLines(lineKeys) {
-        if (!shared.state.currentRoomId) {
+        const roomId = shared.state.currentRoomId;
+        if (!roomId) {
             return { error: 'Not in a room' };
         }
 
-        const prepared = await prepareHostToken();
+        const prepared = await prepareHostToken(roomId);
         if (prepared.claimError) return prepared.claimError;
+        if (shared.state.currentRoomId !== roomId) {
+            return { error: 'Not in a room' };
+        }
 
         return shared.runMutation(
             shared.api.games.populateLines,
             {
-                roomId: shared.state.currentRoomId,
+                roomId,
                 sessionId: shared.getSessionId(),
                 hostToken: prepared.hostToken,
                 lineKeys,

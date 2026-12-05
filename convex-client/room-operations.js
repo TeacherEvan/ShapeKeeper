@@ -13,19 +13,25 @@
     // never persisted across sessions. For rooms created before the hostToken
     // scheme (legacy rooms), no entry is created and the mutations fall back
     // to the previous sessionId-only check.
+    const memoryHostTokens = new Map();
+    const inFlightClaims = new Map();
+
     function hostTokenKey(roomId) {
         return roomId ? `shapekeeper_host_token_${roomId}` : null;
     }
     function stashHostToken(roomId, hostToken) {
         if (!roomId || typeof hostToken !== 'string' || hostToken.length === 0) return;
+        memoryHostTokens.set(roomId, hostToken);
         try {
             windowObject.sessionStorage.setItem(hostTokenKey(roomId), hostToken);
         } catch {
-            // sessionStorage can throw in private-browsing modes; not fatal.
+            // sessionStorage can throw in private-browsing modes; memoryHostTokens keeps it live.
         }
     }
     function getHostToken(roomId) {
         if (!roomId) return null;
+        const mem = memoryHostTokens.get(roomId);
+        if (typeof mem === 'string' && mem.length > 0) return mem;
         try {
             return windowObject.sessionStorage.getItem(hostTokenKey(roomId));
         } catch {
@@ -34,6 +40,7 @@
     }
     function clearHostToken(roomId) {
         if (!roomId) return;
+        memoryHostTokens.delete(roomId);
         try {
             windowObject.sessionStorage.removeItem(hostTokenKey(roomId));
         } catch {
@@ -60,6 +67,11 @@
         );
 
         if (result?.roomId) {
+            const previousRoomId = shared.state.currentRoomId;
+            if (previousRoomId && previousRoomId !== result.roomId) {
+                shared.cleanupRoomResources();
+                clearHostToken(previousRoomId);
+            }
             shared.state.currentRoomId = result.roomId;
             // Server-issued hostToken: stash for the lifetime of this tab.
             if (typeof result.hostToken === 'string' && result.hostToken.length > 0) {
@@ -71,8 +83,11 @@
     }
 
     async function joinRoom(roomCode, playerName, passcode = '') {
+        if (typeof roomCode !== 'string' || !roomCode.trim()) {
+            return { error: 'Invalid room code' };
+        }
         const args = {
-            roomCode: roomCode.toUpperCase(),
+            roomCode: roomCode.trim().toUpperCase(),
             sessionId: shared.getSessionId(),
             playerName,
         };
@@ -80,6 +95,11 @@
         const result = await shared.runMutation(shared.api.rooms.joinRoom, args, 'joining room');
 
         if (result?.roomId) {
+            const previousRoomId = shared.state.currentRoomId;
+            if (previousRoomId && previousRoomId !== result.roomId) {
+                shared.cleanupRoomResources();
+                clearHostToken(previousRoomId);
+            }
             shared.state.currentRoomId = result.roomId;
         }
 
@@ -101,9 +121,15 @@
             'leaving room'
         );
 
-        if (!result?.error) {
-            shared.cleanupRoomResources();
+        const isTerminal =
+            !result?.error ||
+            result.error === 'Room not found' ||
+            result.error === 'Player not found';
+        if (isTerminal) {
             clearHostToken(roomId);
+            if (shared.state.currentRoomId === roomId) {
+                shared.cleanupRoomResources();
+            }
         }
 
         return result;
@@ -129,70 +155,78 @@
             return { error: 'Not in a room' };
         }
 
+        const safeUpdates = {};
+        if (updates && typeof updates === 'object') {
+            if (updates.name !== undefined) safeUpdates.name = updates.name;
+            if (updates.color !== undefined) safeUpdates.color = updates.color;
+        }
+
         return shared.runMutation(
             shared.api.rooms.updatePlayer,
             {
                 roomId: shared.state.currentRoomId,
                 sessionId: shared.getSessionId(),
-                ...updates,
+                ...safeUpdates,
             },
             'updating player'
         );
     }
 
-    /**
-     * One-time bootstrap after an in-lobby host transfer. `leaveRoom`
-     * clears the departed host's token hash, so the promoted player has no
-     * token yet and cannot pass the token-gated host mutations.
-     *
-     * Idempotent: a token already cached in this tab (from createRoom or an
-     * earlier claim, including a fire-and-forget promotion claim) is
-     * authoritative, so we skip the network round trip entirely.
-     */
-    async function claimHostToken() {
-        if (!shared.state.currentRoomId) {
+    async function claimHostToken(targetRoomId) {
+        const roomId = targetRoomId || shared.state.currentRoomId;
+        if (!roomId) {
             return { error: 'Not in a room' };
         }
-        const roomId = shared.state.currentRoomId;
         const existing = getHostToken(roomId);
         if (typeof existing === 'string' && existing.length > 0) {
             return { hostToken: existing };
         }
-
-        const result = await shared.runMutation(
-            shared.api.rooms.claimHostToken,
-            {
-                roomId,
-                sessionId: shared.getSessionId(),
-            },
-            'claiming host token'
-        );
-        if (result && typeof result.hostToken === 'string' && result.hostToken) {
-            stashHostToken(roomId, result.hostToken);
+        if (inFlightClaims.has(roomId)) {
+            return inFlightClaims.get(roomId);
         }
-        // runMutation folds thrown errors into `{ error }`. 'Host token
-        // already issued' means a token exists server-side but this tab never
-        // cached it: that is not a failure here, the host-gated wrappers
-        // deliberately let it through and fall back to the legacy path.
-        return result;
+
+        const promise = shared
+            .runMutation(
+                shared.api.rooms.claimHostToken,
+                {
+                    roomId,
+                    sessionId: shared.getSessionId(),
+                },
+                'claiming host token'
+            )
+            .then((result) => {
+                if (result && typeof result.hostToken === 'string' && result.hostToken) {
+                    stashHostToken(roomId, result.hostToken);
+                }
+                return result;
+            })
+            .finally(() => {
+                inFlightClaims.delete(roomId);
+            });
+        inFlightClaims.set(roomId, promise);
+        return promise;
     }
 
     async function updateGridSize(gridSize) {
-        if (!shared.state.currentRoomId) {
+        const roomId = shared.state.currentRoomId;
+        if (!roomId) {
             return { error: 'Not in a room' };
         }
 
-        const claim = await claimHostToken();
+        const claim = await claimHostToken(roomId);
         if (claim?.error && claim.error !== 'Host token already issued') {
             return claim;
+        }
+        if (shared.state.currentRoomId !== roomId) {
+            return { error: 'Not in a room' };
         }
 
         return shared.runMutation(
             shared.api.rooms.updateGridSize,
             {
-                roomId: shared.state.currentRoomId,
+                roomId,
                 sessionId: shared.getSessionId(),
-                hostToken: getHostToken(shared.state.currentRoomId) || undefined,
+                hostToken: getHostToken(roomId) || undefined,
                 gridSize,
             },
             'updating grid size'
@@ -200,27 +234,31 @@
     }
 
     async function updateTurnDuration(durationMs) {
-        if (!shared.state.currentRoomId) {
+        const roomId = shared.state.currentRoomId;
+        if (!roomId) {
             return { error: 'Not in a room' };
         }
+        if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) {
+            return { error: 'Invalid turn duration' };
+        }
 
-        const normalizedMs =
-            typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0
-                ? Math.round(durationMs)
-                : 0;
+        const normalizedMs = Math.round(durationMs);
         const turnDurationSeconds = Math.round(normalizedMs / 1000);
 
-        const claim = await claimHostToken();
+        const claim = await claimHostToken(roomId);
         if (claim?.error && claim.error !== 'Host token already issued') {
             return claim;
+        }
+        if (shared.state.currentRoomId !== roomId) {
+            return { error: 'Not in a room' };
         }
 
         return shared.runMutation(
             shared.api.rooms.updateTurnDuration,
             {
-                roomId: shared.state.currentRoomId,
+                roomId,
                 sessionId: shared.getSessionId(),
-                hostToken: getHostToken(shared.state.currentRoomId) || undefined,
+                hostToken: getHostToken(roomId) || undefined,
                 turnDurationSeconds,
                 turnDurationMs: normalizedMs,
             },
@@ -229,21 +267,25 @@
     }
 
     async function startGame(_roomId) {
-        if (!shared.state.currentRoomId) {
+        const roomId = shared.state.currentRoomId;
+        if (!roomId) {
             return { error: 'Not in a room' };
         }
 
-        const claim = await claimHostToken();
+        const claim = await claimHostToken(roomId);
         if (claim?.error && claim.error !== 'Host token already issued') {
             return claim;
+        }
+        if (shared.state.currentRoomId !== roomId) {
+            return { error: 'Not in a room' };
         }
 
         return shared.runMutation(
             shared.api.rooms.startGame,
             {
-                roomId: shared.state.currentRoomId,
+                roomId,
                 sessionId: shared.getSessionId(),
-                hostToken: getHostToken(shared.state.currentRoomId) || undefined,
+                hostToken: getHostToken(roomId) || undefined,
             },
             'starting game'
         );
@@ -265,10 +307,11 @@
     }
 
     async function getRoomByCode(roomCode) {
+        if (typeof roomCode !== 'string' || !roomCode.trim()) return null;
         return shared.runQuery(
             shared.api.rooms.getRoomByCode,
             {
-                roomCode: roomCode.toUpperCase(),
+                roomCode: roomCode.trim().toUpperCase(),
                 sessionId: shared.getSessionId(),
             },
             'getting room by code'

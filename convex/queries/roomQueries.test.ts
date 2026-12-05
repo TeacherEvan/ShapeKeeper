@@ -29,22 +29,26 @@ function makeDb(options: MakeDbOptions = {}) {
             if (tableName === 'rooms')
                 return {
                     withIndex: (_idx: string, buildFilter?: any) => {
-                        let statusVal: string | undefined;
+                        const eqs: Record<string, any> = {};
                         if (buildFilter) {
-                            buildFilter({
-                                eq: (_field: string, val: any) => {
-                                    statusVal = val;
+                            const chain: any = {
+                                eq: (field: string, val: any) => {
+                                    eqs[field] = val;
+                                    return chain;
                                 },
-                            });
+                            };
+                            buildFilter(chain);
                         }
-                        const filtered = statusVal
-                            ? rooms.filter((r) => r.status === statusVal)
-                            : rooms;
-                        return {
+                        const filtered = rooms.filter((r: any) =>
+                            Object.entries(eqs).every(([k, v]) => r[k] === v)
+                        );
+                        const resultOps = {
                             first: async () => room,
                             collect: async () => filtered,
                             take: async (n: number) => filtered.slice(0, n),
+                            order: () => resultOps,
                         };
+                        return resultOps;
                     },
                     collect: async () => rooms,
                     take: async (n: number) => rooms.slice(0, n),
@@ -206,5 +210,14 @@ describe('queries/roomQueries', () => {
 
         const res = await (listOpenLobbies as any)._handler(ctx, {});
         expect(res).toEqual([]);
+    });
+
+    it('getRoom and getRoomByCode reject non-members (eavesdropping & sessionId oracle)', async () => {
+        const room = { _id: 'r1', roomCode: 'PRIV1', passcode: 'EasterPig', isOpen: false, status: 'lobby', hostPlayerId: 's_host' };
+        const players = [{ playerIndex: 0, name: 'Host', sessionId: 's_host' }];
+        const ctx: any = { db: makeDb({ room, players }) };
+
+        expect(await (getRoom as any)._handler(ctx, { roomId: 'r1', sessionId: 's_outsider' })).toBeNull();
+        expect(await (getRoomByCode as any)._handler(ctx, { roomCode: 'PRIV1', sessionId: 's_outsider' })).toBeNull();
     });
 });

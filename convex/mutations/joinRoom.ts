@@ -22,15 +22,16 @@ export const joinRoom = mutation({
     if (normalizedCode === 'LOBBY') {
       const openRooms = await ctx.db
         .query('rooms')
-        .withIndex('by_status', (q: any) => q.eq('status', 'lobby'))
-        .collect();
+        .withIndex('by_status_open', (q: any) => q.eq('status', 'lobby').eq('isOpen', true))
+        .order('desc')
+        .take(50);
       const joinable = openRooms.filter((r: any) => r.isOpen !== false);
       joinable.sort((a: any, b: any) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
       for (const candidate of joinable) {
         const candidatePlayers = await ctx.db
           .query('players')
           .withIndex('by_room', (q: any) => q.eq('roomId', candidate._id))
-          .collect();
+          .take(8);
         if (
           candidatePlayers.length < 6 ||
           candidatePlayers.some((p: any) => p.sessionId === args.sessionId)

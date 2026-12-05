@@ -19,6 +19,7 @@
         if (newRoom.updatedAt !== lastRoom.updatedAt) return true;
         if (newRoom.turnEndTime !== lastRoom.turnEndTime) return true;
         if (newRoom.rematchVoteCount !== lastRoom.rematchVoteCount) return true;
+        if (Boolean(newRoom.isHost) !== Boolean(lastRoom.isHost)) return true;
 
         const newLines = newState.lines || [];
         const lastLines = lastState.lines || [];
@@ -34,8 +35,9 @@
 
         for (let index = 0; index < newSquares.length; index++) {
             if (
-                newSquares[index]?.taps !== lastSquares[index]?.taps ||
-                newSquares[index]?.multiplierRevealed !== lastSquares[index]?.multiplierRevealed
+                (newSquares[index]?.taps || 0) !== (lastSquares[index]?.taps || 0) ||
+                Boolean(newSquares[index]?.multiplierRevealed) !==
+                    Boolean(lastSquares[index]?.multiplierRevealed)
             ) {
                 return true;
             }
@@ -111,16 +113,31 @@
             }
         };
 
-        shared.state.currentSubscription = client.onUpdate(
+        const rawUnsub = client.onUpdate(
             shared.api.rooms.getRoom,
             { roomId: shared.state.currentRoomId, sessionId: shared.getSessionId() },
-            debouncedCallback
+            debouncedCallback,
+            (err) => console.error('[Convex] Room subscription error:', err)
         );
 
-        shared.state.activeSubscriptions.add(shared.state.currentSubscription);
+        let unsubscribed = false;
+        const wrappedUnsub = () => {
+            if (unsubscribed) return;
+            unsubscribed = true;
+            if (typeof rawUnsub === 'function') rawUnsub();
+            shared.state.activeSubscriptions.delete(wrappedUnsub);
+            if (shared.state.currentSubscription === wrappedUnsub) {
+                shared.state.currentSubscription = null;
+            }
+        };
+
+        shared.state.currentSubscription = wrappedUnsub;
+        shared.state.activeSubscriptions.add(wrappedUnsub);
         console.log('[Convex] Subscribed to room updates (turn-based optimized)');
-        return shared.state.currentSubscription;
+        return wrappedUnsub;
     }
+
+    let gameStateSubGeneration = 0;
 
     function subscribeToGameState(callback) {
         if (!shared.state.currentRoomId) {
@@ -138,10 +155,16 @@
             shared.state.gameStateSubscription();
             shared.state.activeSubscriptions.delete(shared.state.gameStateSubscription);
         }
+        if (shared.state.updateDebounceTimer) {
+            clearTimeout(shared.state.updateDebounceTimer);
+            shared.state.updateDebounceTimer = null;
+        }
 
         shared.state.lastGameState = null;
+        const myGeneration = ++gameStateSubGeneration;
 
         const optimizedCallback = (newState) => {
+            if (myGeneration !== gameStateSubGeneration) return;
             if (!stateHasChanged(newState, shared.state.lastGameState)) {
                 console.log('[Convex] Skipping duplicate game state update');
                 return;
@@ -154,6 +177,7 @@
 
             shared.state.updateDebounceTimer = setTimeout(() => {
                 shared.state.updateDebounceTimer = null;
+                if (myGeneration !== gameStateSubGeneration) return;
                 if (newState) {
                     shared.state.lastGameState = {
                         room: newState.room
@@ -163,6 +187,7 @@
                                   updatedAt: newState.room.updatedAt,
                                   turnEndTime: newState.room.turnEndTime,
                                   rematchVoteCount: newState.room.rematchVoteCount,
+                                  isHost: Boolean(newState.room.isHost),
                               }
                             : null,
                         lines: { length: (newState.lines || []).length },
@@ -184,15 +209,33 @@
             }, shared.UPDATE_DEBOUNCE_MS);
         };
 
-        shared.state.gameStateSubscription = client.onUpdate(
+        const rawUnsub = client.onUpdate(
             shared.api.games.getGameState,
             { roomId: shared.state.currentRoomId, sessionId: shared.getSessionId() },
-            optimizedCallback
+            optimizedCallback,
+            (err) => console.error('[Convex] Game state subscription error:', err)
         );
 
-        shared.state.activeSubscriptions.add(shared.state.gameStateSubscription);
+        let unsubscribed = false;
+        const wrappedUnsub = () => {
+            if (unsubscribed) return;
+            unsubscribed = true;
+            gameStateSubGeneration += 1;
+            if (shared.state.updateDebounceTimer) {
+                clearTimeout(shared.state.updateDebounceTimer);
+                shared.state.updateDebounceTimer = null;
+            }
+            if (typeof rawUnsub === 'function') rawUnsub();
+            shared.state.activeSubscriptions.delete(wrappedUnsub);
+            if (shared.state.gameStateSubscription === wrappedUnsub) {
+                shared.state.gameStateSubscription = null;
+            }
+        };
+
+        shared.state.gameStateSubscription = wrappedUnsub;
+        shared.state.activeSubscriptions.add(wrappedUnsub);
         console.log('[Convex] Subscribed to game state updates (turn-based optimized)');
-        return shared.state.gameStateSubscription;
+        return wrappedUnsub;
     }
 
     /**
@@ -212,14 +255,28 @@
             shared.state.activeSubscriptions.delete(shared.state.openLobbiesSubscription);
         }
 
-        const subscription = client.onUpdate(shared.api.rooms.listOpenLobbies, {}, (lobbies) =>
-            callback(lobbies || [])
+        const rawUnsub = client.onUpdate(
+            shared.api.rooms.listOpenLobbies,
+            {},
+            (lobbies) => callback(lobbies || []),
+            (err) => console.error('[Convex] Open lobbies subscription error:', err)
         );
 
-        shared.state.openLobbiesSubscription = subscription;
-        shared.state.activeSubscriptions.add(subscription);
+        let unsubscribed = false;
+        const wrappedUnsub = () => {
+            if (unsubscribed) return;
+            unsubscribed = true;
+            if (typeof rawUnsub === 'function') rawUnsub();
+            shared.state.activeSubscriptions.delete(wrappedUnsub);
+            if (shared.state.openLobbiesSubscription === wrappedUnsub) {
+                shared.state.openLobbiesSubscription = null;
+            }
+        };
+
+        shared.state.openLobbiesSubscription = wrappedUnsub;
+        shared.state.activeSubscriptions.add(wrappedUnsub);
         console.log('[Convex] Subscribed to open lobbies');
-        return subscription;
+        return wrappedUnsub;
     }
 
     windowObject.ShapeKeeperConvexSubscriptions = {

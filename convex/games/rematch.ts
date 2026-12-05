@@ -33,6 +33,7 @@ export async function requestRematchHandler(ctx: any, args: any) {
     await armTurnTimer(ctx, args.roomId, room, now, {
         status: 'playing',
         currentPlayerIndex: 0,
+        completedSquareCount: 0,
         rematchVotes: [],
         updatedAt: now,
     });

@@ -38,7 +38,8 @@ export default defineSchema({
     })
         .index('by_code', ['roomCode'])
         .index('by_passcode', ['passcode'])
-        .index('by_status', ['status']),
+        .index('by_status', ['status'])
+        .index('by_status_open', ['status', 'isOpen']),
 
     // Players in rooms
     players: defineTable({

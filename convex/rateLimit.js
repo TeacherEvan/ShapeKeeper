@@ -59,6 +59,7 @@ const DEFAULT_WINDOWS = {
     joinRoom: { max: 10, windowMs: 10000 },
     toggleReady: { max: 10, windowMs: 5000 },
     updatePlayer: { max: 10, windowMs: 5000 },
+    updateGridSize: { max: 6, windowMs: 5000 },
     updateTurnDuration: { max: 6, windowMs: 5000 },
     startGame: { max: 6, windowMs: 10000 },
     claimHostToken: { max: 4, windowMs: 60000 },

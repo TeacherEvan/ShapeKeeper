@@ -3,7 +3,7 @@
  * Handles real-time multiplayer communication with Convex backend
  *
  * This file uses the Convex browser bundle loaded via script tag.
- * The 'convex' global object is provided by: https://unpkg.com/convex@1.29.3/dist/browser.bundle.js
+ * The 'convex' global object is provided by: https://unpkg.com/convex@1.42.3/dist/browser.bundle.js
  *
  * @module ConvexClient
  * @version 4.3.0
@@ -61,25 +61,23 @@
         requestRematch: gameOperations.requestRematch,
         getCurrentRoomId: shared.getCurrentRoomId,
         setCurrentRoomId: shared.setCurrentRoomId,
+        cleanupRoomResources: shared.cleanupRoomResources,
         closeConnection: shared.closeConnection,
         resetConnection: shared.resetConnection,
         getConnectionState: shared.getConnectionState,
         onConnectionStateChange: shared.onConnectionStateChange,
     };
 
-    windowObject.addEventListener('beforeunload', () => {
-        console.log('[Convex] Page unloading, cleaning up connection');
+    windowObject.addEventListener('pagehide', (event) => {
+        if (event?.persisted) return;
+        console.log('[Convex] Page hiding, cleaning up connection');
 
         // Best-effort lobby leave: closing a tab otherwise strands the
-        // room as a zombie 'lobby' row that haunts everyone's JOIN LOBBY
-        // browser. Fire-and-forget — the mutation may not land before the
-        // page dies, which is what the sweepStaleLobbies cron backstops.
-        // Gated to lobby status so a mid-match reload never hands the host
-        // role to the other player (in-match leaves transfer the host).
+        // room as a zombie 'lobby' row. Gated strictly to lobby status.
         try {
             const roomId = windowObject.ShapeKeeperConvex?.getCurrentRoomId?.();
             const roomStatus = shared.state.lastRoomState?.status;
-            if (roomId && roomStatus !== 'playing') {
+            if (roomId && roomStatus === 'lobby') {
                 const leavePromise = windowObject.ShapeKeeperConvex?.leaveRoom?.();
                 if (leavePromise && typeof leavePromise.finally === 'function') {
                     leavePromise.finally(() => shared.closeConnection());
