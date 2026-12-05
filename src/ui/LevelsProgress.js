@@ -109,7 +109,8 @@ export class LevelsProgress {
             // played the 2026 donation edition must not be pushed behind a paywall.
             // Never override an explicit revocation (`entitlementRevoked === true` or `entitled === false`).
             let entitled = parsed.entitled === true;
-            const explicitlyRevoked = parsed.entitlementRevoked === true || parsed.entitled === false;
+            const explicitlyRevoked =
+                parsed.entitlementRevoked === true || parsed.entitled === false;
             if (!entitled && !explicitlyRevoked) {
                 const highestCompleted = completedLevels.length ? Math.max(...completedLevels) : 0;
                 entitled = unlockedLevel > FREE_LEVELS || highestCompleted > FREE_LEVELS;

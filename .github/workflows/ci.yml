@@ -34,7 +34,13 @@ jobs:
               run: npx convex typecheck
 
             - name: Unit tests
-              run: npm run test
+              run: npx vitest run
+
+            - name: Python payment tests
+              run: |
+                  python3 -B -W error::ResourceWarning -m unittest discover -s payments/tests -v
+                  python3 -B -W error::ResourceWarning -m unittest discover -s payments/zapper/tests -v
+                  python3 -B -W error::ResourceWarning -m unittest discover -s tools/payments -v
 
             - name: Build check
               run: npm run build

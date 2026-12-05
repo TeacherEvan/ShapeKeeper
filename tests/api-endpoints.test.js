@@ -9,324 +9,389 @@ process.env.KV_REST_API_TOKEN = 'test-token';
 
 // Mock @vercel/kv
 vi.mock('@vercel/kv', () => ({
-  kv: {
-    get: vi.fn(),
-    set: vi.fn(),
-    del: vi.fn(),
-  },
+    kv: {
+        get: vi.fn(),
+        set: vi.fn(),
+        del: vi.fn(),
+    },
 }));
 
 import { kv } from '@vercel/kv';
-import { mintLicence, getLicenceByKey, revokeLicence, markRefunded, isRefunded, revokeByReference, checkRateLimit, paymentMatchesOrder, LICENSE_KEY_SHAPE } from '../api/lib/license-store.js';
+import {
+    mintLicence,
+    getLicenceByKey,
+    revokeLicence,
+    markRefunded,
+    isRefunded,
+    revokeByReference,
+    checkRateLimit,
+    paymentMatchesOrder,
+    LICENSE_KEY_SHAPE,
+} from '../api/lib/license-store.js';
 import { keyHash as keyHashOf } from '../api/lib/crypto.js';
 
 describe('license-store', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    // Clear in-memory rate limit map
-    // @ts-ignore - accessing private for test
-    if (global.__rateLimitMap) global.__rateLimitMap.clear();
-  });
-
-  describe('paymentMatchesOrder', () => {
-    it('returns true for matching success payment', () => {
-      expect(paymentMatchesOrder({ status: 'success', amount: 1800, currency: 'ZAR' }, 1800, 'ZAR')).toBe(true);
+    beforeEach(() => {
+        vi.clearAllMocks();
+        // Clear in-memory rate limit map
+        // @ts-ignore - accessing private for test
+        if (global.__rateLimitMap) global.__rateLimitMap.clear();
     });
 
-    it('returns false for failed payment', () => {
-      expect(paymentMatchesOrder({ status: 'failed', amount: 1800, currency: 'ZAR' }, 1800, 'ZAR')).toBe(false);
+    describe('paymentMatchesOrder', () => {
+        it('returns true for matching success payment', () => {
+            expect(
+                paymentMatchesOrder(
+                    { status: 'success', amount: 1800, currency: 'ZAR' },
+                    1800,
+                    'ZAR'
+                )
+            ).toBe(true);
+        });
+
+        it('returns false for failed payment', () => {
+            expect(
+                paymentMatchesOrder(
+                    { status: 'failed', amount: 1800, currency: 'ZAR' },
+                    1800,
+                    'ZAR'
+                )
+            ).toBe(false);
+        });
+
+        it('returns false for wrong amount', () => {
+            expect(
+                paymentMatchesOrder(
+                    { status: 'success', amount: 1000, currency: 'ZAR' },
+                    1800,
+                    'ZAR'
+                )
+            ).toBe(false);
+        });
+
+        it('returns false for wrong currency', () => {
+            expect(
+                paymentMatchesOrder(
+                    { status: 'success', amount: 1800, currency: 'USD' },
+                    1800,
+                    'ZAR'
+                )
+            ).toBe(false);
+        });
     });
 
-    it('returns false for wrong amount', () => {
-      expect(paymentMatchesOrder({ status: 'success', amount: 1000, currency: 'ZAR' }, 1800, 'ZAR')).toBe(false);
+    describe('LICENSE_KEY_SHAPE', () => {
+        it('matches valid key format', () => {
+            expect(LICENSE_KEY_SHAPE.test('SK-ABCD-EFGH-IJKL-MNOP')).toBe(true);
+            expect(LICENSE_KEY_SHAPE.test('SK-ABCD-EFGH-IJKL-2345')).toBe(true);
+            expect(LICENSE_KEY_SHAPE.test('SK-2345-6789-ABCD-EFGH')).toBe(true);
+        });
+
+        it('rejects invalid format', () => {
+            expect(LICENSE_KEY_SHAPE.test('SK-ABC-EFGH-IJKL-MNOP')).toBe(false); // short group
+            expect(LICENSE_KEY_SHAPE.test('SK-ABCD-EFGH-IJKL-MNO')).toBe(false); // short group
+            expect(LICENSE_KEY_SHAPE.test('ABCD-EFGH-IJKL-MNOP')).toBe(false); // missing SK-
+            expect(LICENSE_KEY_SHAPE.test('SK-ABCD-EFGH-IJKL')).toBe(false); // only 3 groups
+        });
     });
 
-    it('returns false for wrong currency', () => {
-      expect(paymentMatchesOrder({ status: 'success', amount: 1800, currency: 'USD' }, 1800, 'ZAR')).toBe(false);
-    });
-  });
+    describe('mintLicence', () => {
+        it('creates new licence for new reference', async () => {
+            kv.get
+                .mockResolvedValueOnce(null) // isRefunded
+                .mockResolvedValueOnce(null); // existingRef
 
-  describe('LICENSE_KEY_SHAPE', () => {
-    it('matches valid key format', () => {
-      expect(LICENSE_KEY_SHAPE.test('SK-ABCD-EFGH-IJKL-MNOP')).toBe(true);
-      expect(LICENSE_KEY_SHAPE.test('SK-ABCD-EFGH-IJKL-2345')).toBe(true);
-      expect(LICENSE_KEY_SHAPE.test('SK-2345-6789-ABCD-EFGH')).toBe(true);
-    });
+            const result = await mintLicence('ref_123', 'test@test.com', 1800);
 
-    it('rejects invalid format', () => {
-      expect(LICENSE_KEY_SHAPE.test('SK-ABC-EFGH-IJKL-MNOP')).toBe(false); // short group
-      expect(LICENSE_KEY_SHAPE.test('SK-ABCD-EFGH-IJKL-MNO')).toBe(false); // short group
-      expect(LICENSE_KEY_SHAPE.test('ABCD-EFGH-IJKL-MNOP')).toBe(false); // missing SK-
-      expect(LICENSE_KEY_SHAPE.test('SK-ABCD-EFGH-IJKL')).toBe(false); // only 3 groups
-    });
-  });
+            expect(result.created).toBe(true);
+            expect(result.status).toBe('active');
+            expect(result.key).toMatch(LICENSE_KEY_SHAPE);
+            expect(kv.set).toHaveBeenCalledTimes(2);
+        });
 
-  describe('mintLicence', () => {
-    it('creates new licence for new reference', async () => {
-      kv.get.mockResolvedValueOnce(null) // isRefunded
-        .mockResolvedValueOnce(null);   // existingRef
+        it('returns existing licence for duplicate reference', async () => {
+            const existingKey = 'SK-ABCD-EFGH-IJKL-MNOP';
+            const keyHash = await (
+                await import('../api/lib/license-store.js')
+            ).keyHash(existingKey);
 
-      const result = await mintLicence('ref_123', 'test@test.com', 1800);
+            kv.get
+                .mockResolvedValueOnce(null) // isRefunded
+                .mockResolvedValueOnce(keyHash) // existingRef
+                .mockResolvedValueOnce({ key: existingKey, status: 'active' }); // existing licence
 
-      expect(result.created).toBe(true);
-      expect(result.status).toBe('active');
-      expect(result.key).toMatch(LICENSE_KEY_SHAPE);
-      expect(kv.set).toHaveBeenCalledTimes(2);
-    });
+            const result = await mintLicence('ref_123', 'test@test.com', 1800);
 
-    it('returns existing licence for duplicate reference', async () => {
-      const existingKey = 'SK-ABCD-EFGH-IJKL-MNOP';
-      const keyHash = await (await import('../api/lib/license-store.js')).keyHash(existingKey);
+            expect(result.created).toBe(false);
+            expect(result.key).toBe(existingKey);
+        });
 
-      kv.get.mockResolvedValueOnce(null) // isRefunded
-        .mockResolvedValueOnce(keyHash) // existingRef
-        .mockResolvedValueOnce({ key: existingKey, status: 'active' }); // existing licence
+        it('returns refunded status for refunded reference', async () => {
+            kv.get.mockResolvedValueOnce(true); // isRefunded
 
-      const result = await mintLicence('ref_123', 'test@test.com', 1800);
+            const result = await mintLicence('ref_123', 'test@test.com', 1800);
 
-      expect(result.created).toBe(false);
-      expect(result.key).toBe(existingKey);
+            expect(result.status).toBe('refunded');
+            expect(result.key).toBe('');
+        });
     });
 
-    it('returns refunded status for refunded reference', async () => {
-      kv.get.mockResolvedValueOnce(true); // isRefunded
+    describe('getLicenceByKey', () => {
+        it('returns licence for valid key', async () => {
+            const key = 'SK-ABCD-EFGH-IJKL-MNOP';
+            const licence = { key, status: 'active' };
+            kv.get.mockResolvedValueOnce(licence);
 
-      const result = await mintLicence('ref_123', 'test@test.com', 1800);
+            const result = await getLicenceByKey(key);
 
-      expect(result.status).toBe('refunded');
-      expect(result.key).toBe('');
-    });
-  });
+            expect(result).toEqual(licence);
+        });
 
-  describe('getLicenceByKey', () => {
-    it('returns licence for valid key', async () => {
-      const key = 'SK-ABCD-EFGH-IJKL-MNOP';
-      const licence = { key, status: 'active' };
-      kv.get.mockResolvedValueOnce(licence);
-
-      const result = await getLicenceByKey(key);
-
-      expect(result).toEqual(licence);
+        it('returns null for invalid key format', async () => {
+            const result = await getLicenceByKey('invalid-key');
+            expect(result).toBeNull();
+        });
     });
 
-    it('returns null for invalid key format', async () => {
-      const result = await getLicenceByKey('invalid-key');
-      expect(result).toBeNull();
-    });
-  });
+    describe('revokeLicence', () => {
+        it('revokes existing licence', async () => {
+            const key = 'SK-ABCD-EFGH-IJKL-MNOP';
+            const licence = { key, status: 'active', keyHash: 'hash123' };
+            kv.get.mockResolvedValueOnce(licence);
 
-  describe('revokeLicence', () => {
-    it('revokes existing licence', async () => {
-      const key = 'SK-ABCD-EFGH-IJKL-MNOP';
-      const licence = { key, status: 'active', keyHash: 'hash123' };
-      kv.get.mockResolvedValueOnce(licence);
+            const result = await revokeLicence(key, 'Test reason');
 
-      const result = await revokeLicence(key, 'Test reason');
+            expect(result).toBe(true);
+            expect(kv.set).toHaveBeenCalledWith(
+                expect.stringContaining('sk:licence:'),
+                expect.objectContaining({ status: 'revoked', revokedReason: 'Test reason' })
+            );
+        });
 
-      expect(result).toBe(true);
-      expect(kv.set).toHaveBeenCalledWith(
-        expect.stringContaining('sk:licence:'),
-        expect.objectContaining({ status: 'revoked', revokedReason: 'Test reason' })
-      );
-    });
-
-    it('returns false for non-existent key', async () => {
-      kv.get.mockResolvedValueOnce(null);
-      const result = await revokeLicence('SK-ABCD-EFGH-IJKL-MNOP', 'Test');
-      expect(result).toBe(false);
-    });
-  });
-
-  describe('checkRateLimit', () => {
-    it('allows requests under limit', () => {
-      for (let i = 0; i < 5; i++) {
-        const result = checkRateLimit('192.168.1.1', 10, 60_000);
-        expect(result.allowed).toBe(true);
-      }
+        it('returns false for non-existent key', async () => {
+            kv.get.mockResolvedValueOnce(null);
+            const result = await revokeLicence('SK-ABCD-EFGH-IJKL-MNOP', 'Test');
+            expect(result).toBe(false);
+        });
     });
 
-    it('blocks requests over limit', () => {
-      for (let i = 0; i < 10; i++) checkRateLimit('10.0.0.1', 5, 60_000);
-      const result = checkRateLimit('10.0.0.1', 5, 60_000);
-      expect(result.allowed).toBe(false);
+    describe('checkRateLimit', () => {
+        it('allows requests under limit', () => {
+            for (let i = 0; i < 5; i++) {
+                const result = checkRateLimit('192.168.1.1', 10, 60_000);
+                expect(result.allowed).toBe(true);
+            }
+        });
+
+        it('blocks requests over limit', () => {
+            for (let i = 0; i < 10; i++) checkRateLimit('10.0.0.1', 5, 60_000);
+            const result = checkRateLimit('10.0.0.1', 5, 60_000);
+            expect(result.allowed).toBe(false);
+        });
+
+        it('resets after window', async () => {
+            // Use a very short window for test
+            checkRateLimit('10.0.0.2', 2, 1); // 1ms window
+            await new Promise((r) => setTimeout(r, 5));
+            const result = checkRateLimit('10.0.0.2', 2, 1);
+            expect(result.allowed).toBe(true); // window reset
+        });
     });
 
-    it('resets after window', async () => {
-      // Use a very short window for test
-      checkRateLimit('10.0.0.2', 2, 1); // 1ms window
-      await new Promise(r => setTimeout(r, 5));
-      const result = checkRateLimit('10.0.0.2', 2, 1);
-      expect(result.allowed).toBe(true); // window reset
-    });
-  });
+    describe('markRefunded / isRefunded', () => {
+        it('marks and checks refunded status', async () => {
+            await markRefunded('ref_456');
+            expect(kv.set).toHaveBeenCalledWith('sk:refunded:ref_456', true);
 
-  describe('markRefunded / isRefunded', () => {
-    it('marks and checks refunded status', async () => {
-      await markRefunded('ref_456');
-      expect(kv.set).toHaveBeenCalledWith('sk:refunded:ref_456', true);
-
-      kv.get.mockResolvedValueOnce(true);
-      const refunded = await isRefunded('ref_456');
-      expect(refunded).toBe(true);
+            kv.get.mockResolvedValueOnce(true);
+            const refunded = await isRefunded('ref_456');
+            expect(refunded).toBe(true);
+        });
     });
-  });
 });
 
 // API integration tests (mock fetch)
 function createMockRes() {
-  const res = {
-    statusCode: 200,
-    headers: {},
-    body: undefined,
-    setHeader(k, v) {
-      this.headers[k] = v;
-    },
-    status(code) {
-      this.statusCode = code;
-      return this;
-    },
-    json(payload) {
-      this.body = payload;
-      return this;
-    },
-    end() {
-      return this;
-    },
-  };
-  return res;
+    const res = {
+        statusCode: 200,
+        headers: {},
+        body: undefined,
+        setHeader(k, v) {
+            this.headers[k] = v;
+        },
+        status(code) {
+            this.statusCode = code;
+            return this;
+        },
+        json(payload) {
+            this.body = payload;
+            return this;
+        },
+        end() {
+            return this;
+        },
+    };
+    return res;
 }
 
 describe('api/paystack/verify', () => {
-  const mockFetch = vi.fn();
-  global.fetch = mockFetch;
+    const mockFetch = vi.fn();
+    global.fetch = mockFetch;
 
-  beforeEach(() => {
-    mockFetch.mockReset();
-    process.env.PAYSTACK_SECRET_KEY = 'sk_test_fake';
-  });
-
-  afterEach(() => {
-    delete process.env.PAYSTACK_SECRET_KEY;
-  });
-
-  it('returns 503 without secret', async () => {
-    delete process.env.PAYSTACK_SECRET_KEY;
-    const { default: handler } = await import('../api/paystack/verify.js');
-    const res = createMockRes();
-    await handler({ method: 'POST', headers: {}, body: { reference: 'ref_valid_123' } }, res);
-    expect(res.statusCode).toBe(503);
-    expect(res.body.ok).toBe(false);
-  });
-
-  it('validates payment reference format', async () => {
-    const { default: handler } = await import('../api/paystack/verify.js');
-    const res = createMockRes();
-    await handler({ method: 'POST', headers: {}, body: { reference: '../bad' } }, res);
-    expect(res.statusCode).toBe(400);
-    expect(res.body.ok).toBe(false);
-  });
-
-  it('verifies valid payment without throwing ReferenceError on persistBridge/logger', async () => {
-    kv.get.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        data: { status: 'success', amount: 1800, currency: 'ZAR', customer: { email: 'a@b.com' } },
-      }),
+    beforeEach(() => {
+        mockFetch.mockReset();
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_fake';
     });
-    const { default: handler } = await import('../api/paystack/verify.js');
-    const res = createMockRes();
-    await handler({ method: 'POST', headers: {}, body: { reference: 'ref_verify_ok_1' } }, res);
-    expect(res.statusCode).toBe(200);
-    expect(res.body.ok).toBe(true);
-    expect(res.body.key).toMatch(LICENSE_KEY_SHAPE);
-  });
+
+    afterEach(() => {
+        delete process.env.PAYSTACK_SECRET_KEY;
+    });
+
+    it('returns 503 without secret', async () => {
+        delete process.env.PAYSTACK_SECRET_KEY;
+        const { default: handler } = await import('../api/paystack/verify.js');
+        const res = createMockRes();
+        await handler({ method: 'POST', headers: {}, body: { reference: 'ref_valid_123' } }, res);
+        expect(res.statusCode).toBe(503);
+        expect(res.body.ok).toBe(false);
+    });
+
+    it('validates payment reference format', async () => {
+        const { default: handler } = await import('../api/paystack/verify.js');
+        const res = createMockRes();
+        await handler({ method: 'POST', headers: {}, body: { reference: '../bad' } }, res);
+        expect(res.statusCode).toBe(400);
+        expect(res.body.ok).toBe(false);
+    });
+
+    it('verifies valid payment without throwing ReferenceError on persistBridge/logger', async () => {
+        kv.get.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+        mockFetch.mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+                data: {
+                    status: 'success',
+                    amount: 1800,
+                    currency: 'ZAR',
+                    customer: { email: 'a@b.com' },
+                },
+            }),
+        });
+        const { default: handler } = await import('../api/paystack/verify.js');
+        const res = createMockRes();
+        await handler({ method: 'POST', headers: {}, body: { reference: 'ref_verify_ok_1' } }, res);
+        expect(res.statusCode).toBe(200);
+        expect(res.body.ok).toBe(true);
+        expect(res.body.key).toMatch(LICENSE_KEY_SHAPE);
+    });
 });
 
 describe('api/license/validate', () => {
-  it('rejects invalid key format with 400', async () => {
-    const { default: handler } = await import('../api/license/validate.js');
-    const res = createMockRes();
-    await handler({ method: 'POST', headers: { 'content-type': 'application/json' }, body: { license_key: 'bad' } }, res);
-    expect(res.statusCode).toBe(400);
-    expect(res.body.valid).toBe(false);
-  });
+    it('rejects invalid key format with 400', async () => {
+        const { default: handler } = await import('../api/license/validate.js');
+        const res = createMockRes();
+        await handler(
+            {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: { license_key: 'bad' },
+            },
+            res
+        );
+        expect(res.statusCode).toBe(400);
+        expect(res.body.valid).toBe(false);
+    });
 });
 
 describe('api/paypal/create-order', () => {
-  it('returns 503 when PayPal credentials are missing', async () => {
-    const { default: handler } = await import('../api/paypal/create-order.js');
-    const res = createMockRes();
-    await handler({ method: 'POST', headers: {}, body: { amount_usd: '3.00' } }, res);
-    expect(res.statusCode).toBe(503);
-  });
+    it('returns 503 when PayPal credentials are missing', async () => {
+        const { default: handler } = await import('../api/paypal/create-order.js');
+        const res = createMockRes();
+        await handler({ method: 'POST', headers: {}, body: { amount_usd: '3.00' } }, res);
+        expect(res.statusCode).toBe(503);
+    });
 });
 describe('revokeByReference (webhook refund path)', () => {
-  it('revokes the licence resolved from the payment reference', async () => {
-    // Mint once (this fills REF -> keyHash and licence -> record via kv.set calls),
-    // then read back through the SAME key mappings to drive revokeByReference.
-    const minted = await mintLicence('ref_revoke_me', 'buyer@example.com', 1800);
-    expect(minted.created).toBe(true);
+    it('revokes the licence resolved from the payment reference', async () => {
+        // Mint once (this fills REF -> keyHash and licence -> record via kv.set calls),
+        // then read back through the SAME key mappings to drive revokeByReference.
+        const minted = await mintLicence('ref_revoke_me', 'buyer@example.com', 1800);
+        expect(minted.created).toBe(true);
 
-    // Reference lookup + licence lookup (order per license-store internals).
-    const kHash = await keyHashOf(minted.key);
-    kv.get.mockReset();
-    kv.get.mockImplementation(async (k) => {
-      if (k === 'sk:ref:ref_revoke_me') return kHash;
-      if (k === `sk:licence:${kHash}`) {
-        return { key: minted.key, keyHash: kHash, reference: 'ref_revoke_me', status: 'active' };
-      }
-      return undefined;
-    });
-    kv.set.mockReset();
+        // Reference lookup + licence lookup (order per license-store internals).
+        const kHash = await keyHashOf(minted.key);
+        kv.get.mockReset();
+        kv.get.mockImplementation(async (k) => {
+            if (k === 'sk:ref:ref_revoke_me') return kHash;
+            if (k === `sk:licence:${kHash}`) {
+                return {
+                    key: minted.key,
+                    keyHash: kHash,
+                    reference: 'ref_revoke_me',
+                    status: 'active',
+                };
+            }
+            return undefined;
+        });
+        kv.set.mockReset();
 
-    const result = await revokeByReference('ref_revoke_me');
-    expect(result).toBe(true);
-    // Same persisted key the licence lives under gets the revoked status.
-    expect(kv.set).toHaveBeenCalledWith(
-      `sk:licence:${kHash}`,
-      expect.objectContaining({ status: 'revoked', revokedReason: 'refunded' })
-    );
-    // The raw key never appears in the revoked payload side channel —
-    // validation only reads the record, and logs carry only the hash.
-    expect(kv.set.mock.calls[0][1].key).toBe(minted.key);
-  });
-
-  it('returns false when the reference was never minted', async () => {
-    kv.get.mockReset();
-    kv.get.mockResolvedValue(undefined);
-    const result = await revokeByReference('ref_never_seen');
-    expect(result).toBe(false);
-  });
-
-  it('leaves an already-revoked licence revoked and re-minting refuses it', async () => {
-    const minted = await mintLicence('ref_revoke2', 'buyer2@example.com', 1800);
-    const kHash = await keyHashOf(minted.key);
-    kv.get.mockReset();
-    kv.get.mockImplementation(async (k) => {
-      if (k === 'sk:ref:ref_revoke2') return kHash;
-      if (k === `sk:licence:${kHash}`) {
-        return { key: minted.key, keyHash: kHash, reference: 'ref_revoke2', status: 'revoked' };
-      }
-      return undefined;
+        const result = await revokeByReference('ref_revoke_me');
+        expect(result).toBe(true);
+        // Same persisted key the licence lives under gets the revoked status.
+        expect(kv.set).toHaveBeenCalledWith(
+            `sk:licence:${kHash}`,
+            expect.objectContaining({ status: 'revoked', revokedReason: 'refunded' })
+        );
+        // The raw key never appears in the revoked payload side channel —
+        // validation only reads the record, and logs carry only the hash.
+        expect(kv.set.mock.calls[0][1].key).toBe(minted.key);
     });
 
-    await expect(revokeByReference('ref_revoke2')).resolves.toBe(true);
-
-    // Refund tombstone + webhook semantics: a later verify for the same
-    // reference must not hand the key out again (revoked/refunded path).
-    // Discriminate per key prefix: tombstone absent, ref known, licence revoked.
-    kv.get.mockReset();
-    kv.get.mockImplementation(async (k) => {
-      if (k.startsWith('sk:refunded:')) return undefined;
-      if (k === 'sk:ref:ref_revoke2') return kHash;
-      if (k === `sk:licence:${kHash}`) {
-        return { key: minted.key, keyHash: kHash, reference: 'ref_revoke2', status: 'revoked' };
-      }
-      return undefined;
+    it('returns false when the reference was never minted', async () => {
+        kv.get.mockReset();
+        kv.get.mockResolvedValue(undefined);
+        const result = await revokeByReference('ref_never_seen');
+        expect(result).toBe(false);
     });
-    const again = await mintLicence('ref_revoke2', 'buyer2@example.com', 1800);
-    expect(again.status).toBe('revoked');
-    expect(again.key).toBe('');
-  });
+
+    it('leaves an already-revoked licence revoked and re-minting refuses it', async () => {
+        const minted = await mintLicence('ref_revoke2', 'buyer2@example.com', 1800);
+        const kHash = await keyHashOf(minted.key);
+        kv.get.mockReset();
+        kv.get.mockImplementation(async (k) => {
+            if (k === 'sk:ref:ref_revoke2') return kHash;
+            if (k === `sk:licence:${kHash}`) {
+                return {
+                    key: minted.key,
+                    keyHash: kHash,
+                    reference: 'ref_revoke2',
+                    status: 'revoked',
+                };
+            }
+            return undefined;
+        });
+
+        await expect(revokeByReference('ref_revoke2')).resolves.toBe(true);
+
+        // Refund tombstone + webhook semantics: a later verify for the same
+        // reference must not hand the key out again (revoked/refunded path).
+        // Discriminate per key prefix: tombstone absent, ref known, licence revoked.
+        kv.get.mockReset();
+        kv.get.mockImplementation(async (k) => {
+            if (k.startsWith('sk:refunded:')) return undefined;
+            if (k === 'sk:ref:ref_revoke2') return kHash;
+            if (k === `sk:licence:${kHash}`) {
+                return {
+                    key: minted.key,
+                    keyHash: kHash,
+                    reference: 'ref_revoke2',
+                    status: 'revoked',
+                };
+            }
+            return undefined;
+        });
+        const again = await mintLicence('ref_revoke2', 'buyer2@example.com', 1800);
+        expect(again.status).toBe('revoked');
+        expect(again.key).toBe('');
+    });
 });

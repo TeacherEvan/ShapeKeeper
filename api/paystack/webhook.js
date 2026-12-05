@@ -9,8 +9,19 @@
 // Vercel's body parser, reads the raw stream, verifies HMAC over those exact
 // bytes with a timing-safe compare, and only then parses the JSON.
 
-import { markRefunded, revokeByReference, isRefunded, persistBridgeRevoke } from '../lib/license-store.js';
-import { logger, alertSignatureFailure, alertRefundedCharge, alertUnhandledEvent, alertWebhookError } from '../lib/logger.js';
+import {
+    markRefunded,
+    revokeByReference,
+    isRefunded,
+    persistBridgeRevoke,
+} from '../lib/license-store.js';
+import {
+    logger,
+    alertSignatureFailure,
+    alertRefundedCharge,
+    alertUnhandledEvent,
+    alertWebhookError,
+} from '../lib/logger.js';
 
 // Vercel Node serverless: disable automatic body parsing so we can hash the
 // exact bytes Paystack signed. With bodyParser true, req.body is a re-arsed
@@ -52,7 +63,7 @@ async function hmacSha512Hex(secret, message) {
     );
     const sigBytes = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
     return Array.from(new Uint8Array(sigBytes))
-        .map(b => b.toString(16).padStart(2, '0'))
+        .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
 }
 
@@ -89,7 +100,11 @@ export default async function handler(req, res) {
         // Cap untrusted input before the constant-time loop: a huge header
         // must not inflate compare cost, and a non-hex signature can never
         // match the 128-hex output anyway.
-        alertSignatureFailure({ requestId, hasSignature: !!signature, signatureLength: signature ? signature.length : 0 });
+        alertSignatureFailure({
+            requestId,
+            hasSignature: !!signature,
+            signatureLength: signature ? signature.length : 0,
+        });
         return res.status(401).json({ error: 'Invalid signature' });
     }
 
@@ -114,7 +129,11 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Invalid payload' });
     }
 
-    logger.info('Paystack webhook received', { requestId, event: eventType, reference: data.reference });
+    logger.info('Paystack webhook received', {
+        requestId,
+        event: eventType,
+        reference: data.reference,
+    });
 
     try {
         switch (eventType) {
@@ -126,7 +145,11 @@ export default async function handler(req, res) {
                 // a previously refunded reference cannot resurrect: if the
                 // refund tombstone exists, keep it (verify re-checks it).
                 const refunded = await isRefunded(data.reference);
-                logger.info('charge.success processed', { requestId, reference: data.reference, previouslyRefunded: !!refunded });
+                logger.info('charge.success processed', {
+                    requestId,
+                    reference: data.reference,
+                    previouslyRefunded: !!refunded,
+                });
                 break;
             }
 
@@ -139,7 +162,10 @@ export default async function handler(req, res) {
                     await revokeByReference(data.reference);
                     const bridge = await persistBridgeRevoke(data.reference);
                     if (!bridge?.bridged) {
-                        logger.warn('Bridge revoke failed (tombstone kept locally)', { reference: data.reference, bridge });
+                        logger.warn('Bridge revoke failed (tombstone kept locally)', {
+                            reference: data.reference,
+                            bridge,
+                        });
                     }
                     alertRefundedCharge(data.reference, { requestId });
                 }
@@ -151,7 +177,11 @@ export default async function handler(req, res) {
             case 'refund.processing':
                 // Refund lifecycle events — only charge.refunded verdicts as
                 // final; log the intermediate states for reconciliation.
-                logger.info('Refund lifecycle event', { requestId, event: eventType, reference: data?.reference });
+                logger.info('Refund lifecycle event', {
+                    requestId,
+                    event: eventType,
+                    reference: data?.reference,
+                });
                 break;
 
             case 'transfer.success':

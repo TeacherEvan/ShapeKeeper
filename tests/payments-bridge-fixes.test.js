@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { bridgeRecordLicenceHandler, bridgeRevokeLicenceHandler, verifyPaymentHandler } from '../convex/http.ts';
+import {
+    bridgeRecordLicenceHandler,
+    bridgeRevokeLicenceHandler,
+    verifyPaymentHandler,
+} from '../convex/http.ts';
 import { deriveLicenceKey } from '../convex/derive.ts';
 import { LevelsProgress } from '../src/ui/LevelsProgress.js';
 import { revalidateStoredLicense } from '../src/ui/UnlockGate.js';
@@ -55,7 +59,8 @@ describe('Wave 2 payment & bridge regression gates', () => {
         process.env.BRIDGE_TOKEN = 'a'.repeat(40);
         process.env.PAYSTACK_SECRET_KEY = 'sk_test_bridge';
         vi.resetModules();
-        const { bridgeRecordLicenceHandler: brh, bridgeRevokeLicenceHandler: brvh } = await import('../convex/http.ts');
+        const { bridgeRecordLicenceHandler: brh, bridgeRevokeLicenceHandler: brvh } =
+            await import('../convex/http.ts');
 
         const ctx = {
             runMutation: vi.fn(async () => ({ created: true, status: 'active' })),
@@ -88,17 +93,26 @@ describe('Wave 2 payment & bridge regression gates', () => {
         const ref = 'ref_det_convex_1';
         const expectedKey = await deriveLicenceKey(ref, process.env.PAYSTACK_SECRET_KEY);
 
-        vi.stubGlobal('fetch', vi.fn(async () => ({
-            ok: true,
-            json: async () => ({
-                data: { status: 'success', amount: 1800, currency: 'ZAR', customer: { email: 'x@y.com' } },
-            }),
-        })));
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({
+                ok: true,
+                json: async () => ({
+                    data: {
+                        status: 'success',
+                        amount: 1800,
+                        currency: 'ZAR',
+                        customer: { email: 'x@y.com' },
+                    },
+                }),
+            }))
+        );
 
         const ctx = {
             runQuery: vi.fn(async () => false),
             runMutation: vi.fn(async (_fn, args) => {
-                if (args && 'action' in args) return { allowed: true, remaining: 10, resetMs: 60000 };
+                if (args && 'action' in args)
+                    return { allowed: true, remaining: 10, resetMs: 60000 };
                 return { created: true, key: '', status: 'active' };
             }),
         };
@@ -140,7 +154,10 @@ describe('Wave 2 payment & bridge regression gates', () => {
             JSON.stringify({ key: 'SK-ABCD-EFGH-JKLM-NPQR' })
         );
         window.PAYWALL_ENABLED = true;
-        vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503 })));
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({ ok: false, status: 503 }))
+        );
         const reval = await revalidateStoredLicense();
         expect(reval.checked).toBe(false);
         expect(LevelsProgress.isEntitled()).toBe(true);

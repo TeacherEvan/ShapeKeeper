@@ -82,7 +82,7 @@ export default defineConfig({
     webServer: process.env.PLAYWRIGHT_BASE_URL
         ? undefined
         : {
-              command: 'npx http-server . -p 9323 -a 127.0.0.1 -c-1 --silent',
+              command: 'node tests/e2e/helpers/static-server.mjs',
               url: defaultBaseUrl,
               reuseExistingServer: !process.env.CI,
               timeout: 120000,

@@ -103,7 +103,9 @@
                     if (cs?.isWebSocketConnected) {
                         setConnectionState('connected');
                     } else if (cs?.hasEverConnected) {
-                        setConnectionState(cs.connectionRetries >= 3 ? 'disconnected' : 'reconnecting');
+                        setConnectionState(
+                            cs.connectionRetries >= 3 ? 'disconnected' : 'reconnecting'
+                        );
                     }
                 });
             } else {
@@ -113,7 +115,10 @@
             if (typeof windowObject.addEventListener === 'function') {
                 state.networkOfflineListener = () => setConnectionState('reconnecting');
                 state.networkOnlineListener = () => {
-                    if (state.convexClient && typeof state.convexClient.subscribeToConnectionState !== 'function') {
+                    if (
+                        state.convexClient &&
+                        typeof state.convexClient.subscribeToConnectionState !== 'function'
+                    ) {
                         setConnectionState('connected');
                     }
                 };

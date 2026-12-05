@@ -21,98 +21,116 @@ const CONFIG_PATH = resolve('config.js');
 const TEMPLATE_PATH = resolve('config.template.js');
 
 function getEnv(key, fallback = '') {
-  return process.env[key] ?? fallback;
+    return process.env[key] ?? fallback;
 }
 
 function boolEnv(key, fallback) {
-  const val = getEnv(key);
-  if (val === '') return fallback;
-  return val === 'true' || val === '1';
+    const val = getEnv(key);
+    if (val === '') return fallback;
+    return val === 'true' || val === '1';
+}
+
+function jsSingleQuoted(value) {
+    return (
+        "'" +
+        String(value)
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'")
+            .replace(/\r/g, '\\r')
+            .replace(/\n/g, '\\n') +
+        "'"
+    );
 }
 
 function main() {
-  // Read template (or fall back to config.js if template doesn't exist)
-  const sourcePath = existsSync(TEMPLATE_PATH) ? TEMPLATE_PATH : CONFIG_PATH;
-  let content = readFileSync(sourcePath, 'utf-8');
+    // Read template (or fall back to config.js if template doesn't exist)
+    const sourcePath = existsSync(TEMPLATE_PATH) ? TEMPLATE_PATH : CONFIG_PATH;
+    let content = readFileSync(sourcePath, 'utf-8');
 
-  // Build-time values from env
-  const paystackPublicKey = getEnv('PAYSTACK_PUBLIC_KEY');
-  const paystackAmountKobo = Number(getEnv('PAYSTACK_AMOUNT_KOBO', '1800'));
-  const paywallEnabled = paystackPublicKey.length > 0; // auto-detect, can be overridden
-  const paywallEnabledOverride = getEnv('PAYWALL_ENABLED');
-  const paywallEnabledFinal = paywallEnabledOverride !== '' ? boolEnv('PAYWALL_ENABLED', paywallEnabled) : paywallEnabled;
+    // Build-time values from env
+    const paystackPublicKey = getEnv('PAYSTACK_PUBLIC_KEY');
+    const parsedAmount = Number(getEnv('PAYSTACK_AMOUNT_KOBO', '1800'));
+    const paystackAmountKobo =
+        Number.isFinite(parsedAmount) && parsedAmount > 0 ? Math.floor(parsedAmount) : 1800;
+    const paywallEnabled = paystackPublicKey.length > 0; // auto-detect, can be overridden
+    const paywallEnabledOverride = getEnv('PAYWALL_ENABLED');
+    const paywallEnabledFinal =
+        paywallEnabledOverride !== '' ? boolEnv('PAYWALL_ENABLED', paywallEnabled) : paywallEnabled;
 
-  const convexUrl = getEnv('CONVEX_URL', 'https://precise-ladybug-504.convex.cloud');
-  // Empty env must NOT wipe the template default for the PayPal endpoint:
-  // the tip flow only needs PATH activation (the endpoint itself 503s until
-  // PAYPAL_CLIENT_ID/SECRET exist), so an unset env keeps the template value.
-  const paypalDonationEndpoint = getEnv('PAYPAL_DONATION_ENDPOINT');
-  const paypalDonationFinal = paypalDonationEndpoint || '/api/paypal/create-order';
-  const wiseDonationUrl = getEnv('WISE_DONATION_URL', 'https://wise.com/pay/me/ewaldtb');
-  const donationUrl = getEnv('DONATION_URL', 'donate.html');
+    const convexUrl = getEnv('CONVEX_URL', 'https://precise-ladybug-504.convex.cloud');
+    // Empty env must NOT wipe the template default for the PayPal endpoint:
+    // the tip flow only needs PATH activation (the endpoint itself 503s until
+    // PAYPAL_CLIENT_ID/SECRET exist), so an unset env keeps the template value.
+    const paypalDonationEndpoint = getEnv('PAYPAL_DONATION_ENDPOINT');
+    const paypalDonationFinal = paypalDonationEndpoint || '/api/paypal/create-order';
+    const wiseDonationUrl = getEnv('WISE_DONATION_URL', 'https://wise.com/pay/me/ewaldtb');
+    const donationUrl = getEnv('DONATION_URL', 'donate.html');
 
-  // Replace hardcoded values with build-time injected values
-  // PAYSTACK_PUBLIC_KEY
-  content = content.replace(
-    /window\.PAYSTACK_PUBLIC_KEY\s*=\s*['\"][^'\"]*['\"]/,
-    `window.PAYSTACK_PUBLIC_KEY = '${paystackPublicKey}'`
-  );
+    // Replace hardcoded values with build-time injected values
+    // PAYSTACK_PUBLIC_KEY
+    content = content.replace(
+        /window\.PAYSTACK_PUBLIC_KEY\s*=\s*['"][^'"]*['"]/,
+        `window.PAYSTACK_PUBLIC_KEY = ${jsSingleQuoted(paystackPublicKey)}`
+    );
 
-  // PAYSTACK_AMOUNT_KOBO
-  content = content.replace(
-    /window\.PAYSTACK_AMOUNT_KOBO\s*=\s*\d+/,
-    `window.PAYSTACK_AMOUNT_KOBO = ${paystackAmountKobo}`
-  );
+    // PAYSTACK_AMOUNT_KOBO
+    content = content.replace(
+        /window\.PAYSTACK_AMOUNT_KOBO\s*=\s*\d+/,
+        `window.PAYSTACK_AMOUNT_KOBO = ${paystackAmountKobo}`
+    );
 
-  // PAYWALL_ENABLED
-  content = content.replace(
-    /window\.PAYWALL_ENABLED\s*=\s*window\.PAYSTACK_PUBLIC_KEY\.length\s*>\s*0/,
-    `window.PAYWALL_ENABLED = ${paywallEnabledFinal}`
-  );
+    // PAYWALL_ENABLED (preserve template expression unless explicitly overridden or key set)
+    if (paywallEnabledOverride !== '' || paystackPublicKey !== '') {
+        content = content.replace(
+            /window\.PAYWALL_ENABLED\s*=\s*window\.PAYSTACK_PUBLIC_KEY\.length\s*>\s*0/,
+            `window.PAYWALL_ENABLED = ${paywallEnabledFinal}`
+        );
+    }
 
-  // CONVEX_URL
-  content = content.replace(
-    /window\.CONVEX_URL\s*=\s*['\"][^'\"]*['\"]/,
-    `window.CONVEX_URL = '${convexUrl}'`
-  );
+    // CONVEX_URL
+    content = content.replace(
+        /window\.CONVEX_URL\s*=\s*['"][^'"]*['"]/,
+        `window.CONVEX_URL = ${jsSingleQuoted(convexUrl)}`
+    );
 
-  // PAYPAL_DONATION_ENDPOINT
-  content = content.replace(
-    /window\.PAYPAL_DONATION_ENDPOINT\s*=\s*['\"][^'\"]*['\"]/,
-    `window.PAYPAL_DONATION_ENDPOINT = '${paypalDonationFinal}'`
-  );
+    // PAYPAL_DONATION_ENDPOINT
+    content = content.replace(
+        /window\.PAYPAL_DONATION_ENDPOINT\s*=\s*['"][^'"]*['"]/,
+        `window.PAYPAL_DONATION_ENDPOINT = ${jsSingleQuoted(paypalDonationFinal)}`
+    );
 
-  // WISE_DONATION_URL
-  content = content.replace(
-    /window\.WISE_DONATION_URL\s*=\s*['\"][^'\"]*['\"]/,
-    `window.WISE_DONATION_URL = '${wiseDonationUrl}'`
-  );
+    // WISE_DONATION_URL
+    content = content.replace(
+        /window\.WISE_DONATION_URL\s*=\s*['"][^'"]*['"]/,
+        `window.WISE_DONATION_URL = ${jsSingleQuoted(wiseDonationUrl)}`
+    );
 
-  // DONATION_URL
-  content = content.replace(
-    /window\.DONATION_URL\s*=\s*['\"][^'\"]*['\"]/,
-    `window.DONATION_URL = '${donationUrl}'`
-  );
+    // DONATION_URL
+    content = content.replace(
+        /window\.DONATION_URL\s*=\s*['"][^'"]*['"]/,
+        `window.DONATION_URL = ${jsSingleQuoted(donationUrl)}`
+    );
 
-  // UNLOCK_CHECKOUT_URL (derived from PAYSTACK_PUBLIC_KEY)
-  const unlockCheckoutUrl = paystackPublicKey ? '/checkout.html' : '';
-  content = content.replace(
-    /window\.UNLOCK_CHECKOUT_URL\s*=\s*window\.PAYSTACK_PUBLIC_KEY\s*\?\s*['\"]([^'\"]*)['\"]\s*:\s*['\"]['\"]/,
-    `window.UNLOCK_CHECKOUT_URL = '${unlockCheckoutUrl}'`
-  );
+    // UNLOCK_CHECKOUT_URL (preserve template expression unless PAYSTACK_PUBLIC_KEY is set)
+    if (paystackPublicKey !== '') {
+        content = content.replace(
+            /window\.UNLOCK_CHECKOUT_URL\s*=\s*window\.PAYSTACK_PUBLIC_KEY\s*\?\s*['"][^'"]*['"]\s*:\s*['"]['"]/,
+            `window.UNLOCK_CHECKOUT_URL = '/checkout.html'`
+        );
+    }
 
-  // Write the processed config.js
-  writeFileSync(CONFIG_PATH, content, 'utf-8');
+    // Write the processed config.js
+    writeFileSync(CONFIG_PATH, content, 'utf-8');
 
-  // Log what was injected (without sensitive values)
-  console.log('✅ config.js built with injected values:');
-  console.log(`   PAYSTACK_PUBLIC_KEY: ${paystackPublicKey ? '***SET***' : 'NOT SET'}`);
-  console.log(`   PAYSTACK_AMOUNT_KOBO: ${paystackAmountKobo}`);
-  console.log(`   PAYWALL_ENABLED: ${paywallEnabledFinal}`);
-  console.log(`   CONVEX_URL: ${convexUrl}`);
-  console.log(`   PAYPAL_DONATION_ENDPOINT: ${paypalDonationFinal ? 'SET' : 'empty'}`);
-  console.log(`   WISE_DONATION_URL: ${wiseDonationUrl}`);
-  console.log(`   DONATION_URL: ${donationUrl}`);
+    // Log what was injected (without sensitive values)
+    console.log('✅ config.js built with injected values:');
+    console.log(`   PAYSTACK_PUBLIC_KEY: ${paystackPublicKey ? '***SET***' : 'NOT SET'}`);
+    console.log(`   PAYSTACK_AMOUNT_KOBO: ${paystackAmountKobo}`);
+    console.log(`   PAYWALL_ENABLED: ${paywallEnabledFinal}`);
+    console.log(`   CONVEX_URL: ${convexUrl}`);
+    console.log(`   PAYPAL_DONATION_ENDPOINT: ${paypalDonationFinal ? 'SET' : 'empty'}`);
+    console.log(`   WISE_DONATION_URL: ${wiseDonationUrl}`);
+    console.log(`   DONATION_URL: ${donationUrl}`);
 }
 
 main();

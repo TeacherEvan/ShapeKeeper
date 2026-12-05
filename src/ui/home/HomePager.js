@@ -121,7 +121,11 @@ export class HomePager {
 
     handlePointerMove(e) {
         if (!this.isDragging) return;
-        if (this.activePointerId !== null && e.pointerId !== undefined && e.pointerId !== this.activePointerId) {
+        if (
+            this.activePointerId !== null &&
+            e.pointerId !== undefined &&
+            e.pointerId !== this.activePointerId
+        ) {
             return;
         }
 
@@ -153,7 +157,11 @@ export class HomePager {
 
     handlePointerUp(e) {
         if (!this.isDragging) return;
-        if (this.activePointerId !== null && e?.pointerId !== undefined && e.pointerId !== this.activePointerId) {
+        if (
+            this.activePointerId !== null &&
+            e?.pointerId !== undefined &&
+            e.pointerId !== this.activePointerId
+        ) {
             return;
         }
         this.isDragging = false;

@@ -42,8 +42,22 @@ describe('Wave 4 engine regression gates', () => {
             currentPlayer: 1,
             claimedCells: [],
             playerEffects: {
-                1: { frozenTurns: 0, shieldCount: 0, doublePointsCount: 0, ghostLines: 0, bonusTurns: 0, doubleLine: false },
-                2: { frozenTurns: 0, shieldCount: 0, doublePointsCount: 0, ghostLines: 0, bonusTurns: 0, doubleLine: false },
+                1: {
+                    frozenTurns: 0,
+                    shieldCount: 0,
+                    doublePointsCount: 0,
+                    ghostLines: 0,
+                    bonusTurns: 0,
+                    doubleLine: false,
+                },
+                2: {
+                    frozenTurns: 0,
+                    shieldCount: 0,
+                    doublePointsCount: 0,
+                    ghostLines: 0,
+                    bonusTurns: 0,
+                    doubleLine: false,
+                },
             },
             protectedSquares: [],
             revealedMultipliers: [],
@@ -84,7 +98,20 @@ describe('Wave 4 engine regression gates', () => {
     });
 
     it('TutorialSystem implements destroy() and cleans up', () => {
-        const ts = new TutorialSystem({ lines: new Set(), lineOwners: new Map(), squares: {}, scores: { 1: 0, 2: 0 }, animationSystem: { addPulsatingLine: vi.fn() }, uiManager: { updateUI: vi.fn(), updatePopulateButtonVisibility: vi.fn(), updateUndoRedoControls: vi.fn(), updateReplayControls: vi.fn() }, getLineKey: vi.fn() });
+        const ts = new TutorialSystem({
+            lines: new Set(),
+            lineOwners: new Map(),
+            squares: {},
+            scores: { 1: 0, 2: 0 },
+            animationSystem: { addPulsatingLine: vi.fn() },
+            uiManager: {
+                updateUI: vi.fn(),
+                updatePopulateButtonVisibility: vi.fn(),
+                updateUndoRedoControls: vi.fn(),
+                updateReplayControls: vi.fn(),
+            },
+            getLineKey: vi.fn(),
+        });
         expect(typeof ts.destroy).toBe('function');
         expect(() => ts.destroy()).not.toThrow();
         expect(ts.destroyed).toBe(true);
@@ -92,7 +119,14 @@ describe('Wave 4 engine regression gates', () => {
 
     it('MinimaxEngine returns finite heuristic when timeBudgetMs is 0', () => {
         const mockGameLogic = {
-            game: { gridRows: 3, gridCols: 3, lines: new Set(), squares: {}, claimedCells: new Set(), aiPlayerNumber: 2 },
+            game: {
+                gridRows: 3,
+                gridCols: 3,
+                lines: new Set(),
+                squares: {},
+                claimedCells: new Set(),
+                aiPlayerNumber: 2,
+            },
             getAllPossibleLines: () => ['0,0-0,1', '0,1-0,2', '1,0-1,1'],
         };
         const move = findOptimalMinimaxMove(mockGameLogic, new Set(), 3, 3, 2, { timeBudgetMs: 0 });

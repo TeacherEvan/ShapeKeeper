@@ -232,7 +232,10 @@ function ensureConnectionStateMonitoring() {
                 return;
             }
 
-            if (newState === 'disconnected' && (phase === STARTUP_STATES.IN_MATCH || phase === STARTUP_STATES.RECONNECTING)) {
+            if (
+                newState === 'disconnected' &&
+                (phase === STARTUP_STATES.IN_MATCH || phase === STARTUP_STATES.RECONNECTING)
+            ) {
                 game?.uiManager?.displayLoadingSkeleton(true);
                 setStartupState(STARTUP_STATES.DESYNCED, {
                     visible: true,

@@ -1,35 +1,41 @@
 // Vitest setup file - provides localStorage polyfill for jsdom
 // jsdom doesn't implement localStorage by default, so we add a simple in-memory implementation
 
-const localStoragePolyfill = (() => {
-    let store = {};
+function createStoragePolyfill() {
+    let store = new Map();
     return {
-        getItem: (key) => store[key] ?? null,
+        getItem: (key) => {
+            const k = String(key);
+            return store.has(k) ? store.get(k) : null;
+        },
         setItem: (key, value) => {
-            store[key] = String(value);
+            store.set(String(key), String(value));
         },
         removeItem: (key) => {
-            delete store[key];
+            store.delete(String(key));
         },
         clear: () => {
-            store = {};
+            store = new Map();
         },
         get length() {
-            return Object.keys(store).length;
+            return store.size;
         },
-        key: (index) => Object.keys(store)[index] ?? null,
+        key: (index) => {
+            const keys = Array.from(store.keys());
+            return index >= 0 && index < keys.length ? keys[index] : null;
+        },
     };
-})();
+}
 
 Object.defineProperty(global, 'localStorage', {
-    value: localStoragePolyfill,
+    value: createStoragePolyfill(),
     writable: true,
     configurable: true,
 });
 
 // Also polyfill sessionStorage for completeness
 Object.defineProperty(global, 'sessionStorage', {
-    value: localStoragePolyfill,
+    value: createStoragePolyfill(),
     writable: true,
     configurable: true,
 });

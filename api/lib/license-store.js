@@ -13,22 +13,24 @@ let kvChecked = false;
 let kvFallbackLogged = false;
 
 async function ensureKv() {
-  if (kvChecked) return;
-  kvChecked = true;
-  try {
-    const kvModule = await import('@vercel/kv');
-    kv = kvModule.kv;
-    // Test if KV is configured by checking env vars
-    kvAvailable = !!(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN);
-    if (kvAvailable) {
-      logger.info('Vercel KV initialized', { configured: true });
-    } else {
-      logger.warn('Vercel KV not configured (missing KV_REST_API_URL/TOKEN), using in-memory fallback');
+    if (kvChecked) return;
+    kvChecked = true;
+    try {
+        const kvModule = await import('@vercel/kv');
+        kv = kvModule.kv;
+        // Test if KV is configured by checking env vars
+        kvAvailable = !!(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN);
+        if (kvAvailable) {
+            logger.info('Vercel KV initialized', { configured: true });
+        } else {
+            logger.warn(
+                'Vercel KV not configured (missing KV_REST_API_URL/TOKEN), using in-memory fallback'
+            );
+        }
+    } catch (err) {
+        kvAvailable = false;
+        logger.warn('Vercel KV import failed, using in-memory fallback', { error: err.message });
     }
-  } catch (err) {
-    kvAvailable = false;
-    logger.warn('Vercel KV import failed, using in-memory fallback', { error: err.message });
-  }
 }
 
 // In-memory fallback stores (reset on cold start)
@@ -44,82 +46,88 @@ const RATE_PREFIX = 'sk:rate:';
 const LICENSE_KEY_SHAPE = /^SK-[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/;
 
 async function kvGet(key) {
-  await ensureKv();
-  if (kvAvailable && kv) {
-    try {
-      return await kv.get(key);
-    } catch (err) {
-      if (!kvFallbackLogged) {
-        logger.warn('KV get failed, falling back to memory', { error: err.message, key });
-        kvFallbackLogged = true;
-      }
+    await ensureKv();
+    if (kvAvailable && kv) {
+        try {
+            return await kv.get(key);
+        } catch (err) {
+            if (!kvFallbackLogged) {
+                logger.warn('KV get failed, falling back to memory', { error: err.message, key });
+                kvFallbackLogged = true;
+            }
+        }
     }
-  }
-  return memoryLicences.get(key) || memoryRefs.get(key) || (memoryRefunded.has(key) ? true : undefined);
+    return (
+        memoryLicences.get(key) ||
+        memoryRefs.get(key) ||
+        (memoryRefunded.has(key) ? true : undefined)
+    );
 }
 
 async function kvSet(key, value) {
-  await ensureKv();
-  if (kvAvailable && kv) {
-    try {
-      await kv.set(key, value);
-      return;
-    } catch (err) {
-      if (!kvFallbackLogged) {
-        logger.warn('KV set failed, falling back to memory', { error: err.message, key });
-        kvFallbackLogged = true;
-      }
+    await ensureKv();
+    if (kvAvailable && kv) {
+        try {
+            await kv.set(key, value);
+            return;
+        } catch (err) {
+            if (!kvFallbackLogged) {
+                logger.warn('KV set failed, falling back to memory', { error: err.message, key });
+                kvFallbackLogged = true;
+            }
+        }
     }
-  }
-  if (key.startsWith(REFUNDED_PREFIX)) {
-    memoryRefunded.add(key);
-  } else if (key.startsWith(REF_PREFIX)) {
-    memoryRefs.set(key, value);
-  } else {
-    memoryLicences.set(key, value);
-  }
+    if (key.startsWith(REFUNDED_PREFIX)) {
+        memoryRefunded.add(key);
+    } else if (key.startsWith(REF_PREFIX)) {
+        memoryRefs.set(key, value);
+    } else {
+        memoryLicences.set(key, value);
+    }
 }
 
 export async function mintLicence(reference, email, amountKobo) {
-  const isRefunded = await kvGet(`${REFUNDED_PREFIX}${reference}`);
-  if (isRefunded) return { key: '', created: false, status: 'refunded' };
+    const isRefunded = await kvGet(`${REFUNDED_PREFIX}${reference}`);
+    if (isRefunded) return { key: '', created: false, status: 'refunded' };
 
-  const existingRef = await kvGet(`${REF_PREFIX}${reference}`);
-  if (existingRef) {
-    const existing = await kvGet(`${KEY_PREFIX}${existingRef}`);
-    if (existing?.status === 'revoked') return { key: '', created: false, status: 'revoked' };
-    if (existing?.key) {
-      return { key: existing.key, created: false, status: 'active' };
+    const existingRef = await kvGet(`${REF_PREFIX}${reference}`);
+    if (existingRef) {
+        const existing = await kvGet(`${KEY_PREFIX}${existingRef}`);
+        if (existing?.status === 'revoked') return { key: '', created: false, status: 'revoked' };
+        if (existing?.key) {
+            return { key: existing.key, created: false, status: 'active' };
+        }
     }
-  }
 
-  const secret = process.env.PAYSTACK_SECRET_KEY ?? '';
-  let newKey;
-  if (secret) {
-    newKey = await deriveLicenceKey(reference, secret);
-  } else if (process.env.VERCEL_ENV === 'production') {
-    throw new Error('PAYSTACK_SECRET_KEY is required in production for deterministic licence derivation');
-  } else {
-    newKey = (await import('./crypto.js')).makeKey();
-  }
-  const kHash = await keyHash(newKey);
-  const licence = {
-    key: newKey,
-    keyHash: kHash,
-    reference,
-    email,
-    amountKobo,
-    status: 'active',
-    createdAt: Date.now(),
-  };
+    const secret = process.env.PAYSTACK_SECRET_KEY ?? '';
+    let newKey;
+    if (secret) {
+        newKey = await deriveLicenceKey(reference, secret);
+    } else if (process.env.VERCEL_ENV === 'production') {
+        throw new Error(
+            'PAYSTACK_SECRET_KEY is required in production for deterministic licence derivation'
+        );
+    } else {
+        newKey = (await import('./crypto.js')).makeKey();
+    }
+    const kHash = await keyHash(newKey);
+    const licence = {
+        key: newKey,
+        keyHash: kHash,
+        reference,
+        email,
+        amountKobo,
+        status: 'active',
+        createdAt: Date.now(),
+    };
 
-  await Promise.all([
-    kvSet(`${KEY_PREFIX}${kHash}`, licence),
-    kvSet(`${REF_PREFIX}${reference}`, kHash),
-  ]);
+    await Promise.all([
+        kvSet(`${KEY_PREFIX}${kHash}`, licence),
+        kvSet(`${REF_PREFIX}${reference}`, kHash),
+    ]);
 
-  logger.info('Licence minted', { reference, keyHash: kHash, created: true });
-  return { key: newKey, created: true, status: 'active' };
+    logger.info('Licence minted', { reference, keyHash: kHash, created: true });
+    return { key: newKey, created: true, status: 'active' };
 }
 
 /**
@@ -131,68 +139,72 @@ export async function mintLicence(reference, email, amountKobo) {
  * on Convex availability.
  */
 export async function persistBridge(reference, amountKobo, email) {
-  const url = (process.env.CONVEX_BRIDGE_URL || '').trim();
-  const token = (process.env.CONVEX_BRIDGE_TOKEN || '').trim();
-  if (!url || !token) return { bridged: false, reason: 'bridge not configured' };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const res = await fetch(`${url.replace(/\/$/, '')}/bridge/record-licence`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-bridge-token': token },
-      body: JSON.stringify({ reference, amountKobo, email: email || undefined }),
-      signal: controller.signal,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data?.ok !== true) {
-      return { bridged: false, status: res.status, reason: data?.reason || 'bridge rejected' };
+    const url = (process.env.CONVEX_BRIDGE_URL || '').trim();
+    const token = (process.env.CONVEX_BRIDGE_TOKEN || '').trim();
+    if (!url || !token) return { bridged: false, reason: 'bridge not configured' };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+        const res = await fetch(`${url.replace(/\/$/, '')}/bridge/record-licence`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-bridge-token': token },
+            body: JSON.stringify({ reference, amountKobo, email: email || undefined }),
+            signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data?.ok !== true) {
+            return {
+                bridged: false,
+                status: res.status,
+                reason: data?.reason || 'bridge rejected',
+            };
+        }
+        return { bridged: true, minted: !!data.minted };
+    } catch (err) {
+        return { bridged: false, error: String(err?.message || err) };
+    } finally {
+        clearTimeout(timer);
     }
-    return { bridged: true, minted: !!data.minted };
-  } catch (err) {
-    return { bridged: false, error: String(err?.message || err) };
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export async function persistBridgeRevoke(reference) {
-  const url = (process.env.CONVEX_BRIDGE_URL || '').trim();
-  const token = (process.env.CONVEX_BRIDGE_TOKEN || '').trim();
-  if (!url || !token) return { bridged: false, reason: 'bridge not configured' };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const res = await fetch(`${url.replace(/\/$/, '')}/bridge/revoke-licence`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-bridge-token': token },
-      body: JSON.stringify({ reference }),
-      signal: controller.signal,
-    });
-    const data = await res.json().catch(() => ({}));
-    return { bridged: res.ok && data?.ok === true, status: res.status };
-  } catch (err) {
-    return { bridged: false, error: String(err?.message || err) };
-  } finally {
-    clearTimeout(timer);
-  }
+    const url = (process.env.CONVEX_BRIDGE_URL || '').trim();
+    const token = (process.env.CONVEX_BRIDGE_TOKEN || '').trim();
+    if (!url || !token) return { bridged: false, reason: 'bridge not configured' };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+        const res = await fetch(`${url.replace(/\/$/, '')}/bridge/revoke-licence`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-bridge-token': token },
+            body: JSON.stringify({ reference }),
+            signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        return { bridged: res.ok && data?.ok === true, status: res.status };
+    } catch (err) {
+        return { bridged: false, error: String(err?.message || err) };
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 export async function getLicenceByKey(key) {
-  if (!LICENSE_KEY_SHAPE.test(key)) return null;
-  const kHash = await keyHash(key);
-  return kvGet(`${KEY_PREFIX}${kHash}`);
+    if (!LICENSE_KEY_SHAPE.test(key)) return null;
+    const kHash = await keyHash(key);
+    return kvGet(`${KEY_PREFIX}${kHash}`);
 }
 
 export async function revokeLicence(key, reason) {
-  const kHash = await keyHash(key);
-  const licence = await kvGet(`${KEY_PREFIX}${kHash}`);
-  if (!licence) return false;
-  licence.status = 'revoked';
-  licence.revokedAt = Date.now();
-  licence.revokedReason = reason;
-  await kvSet(`${KEY_PREFIX}${kHash}`, licence);
-  logger.warn('Licence revoked', { reference: licence.reference, keyHash: kHash, reason });
-  return true;
+    const kHash = await keyHash(key);
+    const licence = await kvGet(`${KEY_PREFIX}${kHash}`);
+    if (!licence) return false;
+    licence.status = 'revoked';
+    licence.revokedAt = Date.now();
+    licence.revokedReason = reason;
+    await kvSet(`${KEY_PREFIX}${kHash}`, licence);
+    logger.warn('Licence revoked', { reference: licence.reference, keyHash: kHash, reason });
+    return true;
 }
 
 /**
@@ -202,28 +214,28 @@ export async function revokeLicence(key, reason) {
  * re-minting, and markRefunded is called before this in webhook.js).
  */
 export async function revokeByReference(reference) {
-  const kHash = await kvGet(`${REF_PREFIX}${reference}`);
-  if (!kHash) return false;
-  const licence = await kvGet(`${KEY_PREFIX}${kHash}`);
-  if (!licence) {
-    logger.warn('Revoke by reference: licence record missing', { keyHash: kHash, reference });
-    return false;
-  }
-  licence.status = 'revoked';
-  licence.revokedAt = Date.now();
-  licence.revokedReason = 'refunded';
-  await kvSet(`${KEY_PREFIX}${kHash}`, licence);
-  logger.warn('Licence revoked by reference', { reference, keyHash: kHash });
-  return true;
+    const kHash = await kvGet(`${REF_PREFIX}${reference}`);
+    if (!kHash) return false;
+    const licence = await kvGet(`${KEY_PREFIX}${kHash}`);
+    if (!licence) {
+        logger.warn('Revoke by reference: licence record missing', { keyHash: kHash, reference });
+        return false;
+    }
+    licence.status = 'revoked';
+    licence.revokedAt = Date.now();
+    licence.revokedReason = 'refunded';
+    await kvSet(`${KEY_PREFIX}${kHash}`, licence);
+    logger.warn('Licence revoked by reference', { reference, keyHash: kHash });
+    return true;
 }
 
 export async function markRefunded(reference) {
-  await kvSet(`${REFUNDED_PREFIX}${reference}`, true);
-  logger.warn('Reference marked refunded', { reference });
+    await kvSet(`${REFUNDED_PREFIX}${reference}`, true);
+    logger.warn('Reference marked refunded', { reference });
 }
 
 export async function isRefunded(reference) {
-  return !!(await kvGet(`${REFUNDED_PREFIX}${reference}`));
+    return !!(await kvGet(`${REFUNDED_PREFIX}${reference}`));
 }
 
 // Simple in-memory rate limit (per deployment instance)
@@ -234,32 +246,40 @@ const RATE_MAX = 30; // 30 requests/min per IP
 const MAX_RATE_LIMIT_ENTRIES = 5000;
 
 export function checkRateLimit(ip, max = RATE_MAX, windowMs = RATE_WINDOW_MS) {
-  const now = Date.now();
-  if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
-    for (const [k, v] of rateLimitMap) {
-      if (now - v.windowStart > windowMs) rateLimitMap.delete(k);
-    }
+    const now = Date.now();
     if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
-      const oldest = rateLimitMap.keys().next().value;
-      if (oldest !== undefined) rateLimitMap.delete(oldest);
+        for (const [k, v] of rateLimitMap) {
+            if (now - v.windowStart > windowMs) rateLimitMap.delete(k);
+        }
+        if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+            const oldest = rateLimitMap.keys().next().value;
+            if (oldest !== undefined) rateLimitMap.delete(oldest);
+        }
     }
-  }
-  const key = `${RATE_PREFIX}${ip}`;
-  const entry = rateLimitMap.get(key) || { count: 0, windowStart: now };
+    const key = `${RATE_PREFIX}${ip}`;
+    const entry = rateLimitMap.get(key) || { count: 0, windowStart: now };
 
-  if (now - entry.windowStart > windowMs) {
-    entry.count = 0;
-    entry.windowStart = now;
-  }
+    if (now - entry.windowStart > windowMs) {
+        entry.count = 0;
+        entry.windowStart = now;
+    }
 
-  entry.count++;
-  rateLimitMap.set(key, entry);
+    entry.count++;
+    rateLimitMap.set(key, entry);
 
-  return {
-    allowed: entry.count <= max,
-    remaining: Math.max(0, max - entry.count),
-    resetAt: entry.windowStart + windowMs,
-  };
+    return {
+        allowed: entry.count <= max,
+        remaining: Math.max(0, max - entry.count),
+        resetAt: entry.windowStart + windowMs,
+    };
 }
 
-export { LICENSE_KEY_SHAPE, sha256Hex, makeKey, keyHash, paymentMatchesOrder, EXPECTED_KOBO, EXPECTED_CURRENCY };
+export {
+    LICENSE_KEY_SHAPE,
+    sha256Hex,
+    makeKey,
+    keyHash,
+    paymentMatchesOrder,
+    EXPECTED_KOBO,
+    EXPECTED_CURRENCY,
+};

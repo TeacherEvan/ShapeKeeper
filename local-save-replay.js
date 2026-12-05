@@ -104,7 +104,8 @@ export function isValidSnapshot(snapshot, gridRows = 60, gridCols = 60) {
 
     if (
         snapshot.revealedMultipliers !== undefined &&
-        (!Array.isArray(snapshot.revealedMultipliers) || !snapshot.revealedMultipliers.every(isCellKey))
+        (!Array.isArray(snapshot.revealedMultipliers) ||
+            !snapshot.revealedMultipliers.every(isCellKey))
     ) {
         return false;
     }
@@ -208,7 +209,9 @@ function normalizeConfig(config) {
             : 0;
 
     const currentLevel =
-        Number.isInteger(config.currentLevel) && config.currentLevel >= 1 && config.currentLevel <= 100
+        Number.isInteger(config.currentLevel) &&
+        config.currentLevel >= 1 &&
+        config.currentLevel <= 100
             ? config.currentLevel
             : 1;
 
@@ -273,10 +276,8 @@ export function validateLocalSavePayload(payload) {
         return { ok: false, type: 'invalid', message: 'Saved game configuration is invalid.' };
     }
 
-    const gridRows =
-        typeof config.gridSize === 'number' ? config.gridSize : config.gridSize.rows;
-    const gridCols =
-        typeof config.gridSize === 'number' ? config.gridSize : config.gridSize.cols;
+    const gridRows = typeof config.gridSize === 'number' ? config.gridSize : config.gridSize.rows;
+    const gridCols = typeof config.gridSize === 'number' ? config.gridSize : config.gridSize.cols;
 
     if (
         !isValidSnapshot(payload.state, gridRows, gridCols) ||

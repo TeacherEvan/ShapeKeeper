@@ -172,7 +172,11 @@ export function findCapturableChains(
         if (currentChainCells.length >= 4) {
             const lastCell = currentChainCells[currentChainCells.length - 1];
             const closingShared = sharedEdgeBetween(lastCell, startCell);
-            if (lastCell.neighbors.includes(startCell.key) && closingShared && !lines.has(closingShared)) {
+            if (
+                lastCell.neighbors.includes(startCell.key) &&
+                closingShared &&
+                !lines.has(closingShared)
+            ) {
                 isLoop = true;
             }
         }

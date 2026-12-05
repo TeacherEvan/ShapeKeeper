@@ -18,3 +18,9 @@ ShapeKeeper/
 .kilo/
 .qodo/
 .git/
+.env*
+payments/
+tools/
+*.sqlite*
+*.pyc
+__pycache__/

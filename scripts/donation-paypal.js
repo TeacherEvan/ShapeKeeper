@@ -12,9 +12,10 @@
     const status = document.getElementById('paypalDonationStatus');
     if (!form || !button || !status) return;
 
-    const raw = typeof window.PAYPAL_DONATION_ENDPOINT === 'string'
-        ? window.PAYPAL_DONATION_ENDPOINT.trim()
-        : '';
+    const raw =
+        typeof window.PAYPAL_DONATION_ENDPOINT === 'string'
+            ? window.PAYPAL_DONATION_ENDPOINT.trim()
+            : '';
 
     function validEndpoint(value) {
         if (!value) return false;
@@ -37,7 +38,8 @@
 
     if (!validEndpoint(raw)) {
         button.disabled = true;
-        status.textContent = 'PayPal donations are not enabled yet. The game stays free either way.';
+        status.textContent =
+            'PayPal donations are not enabled yet. The game stays free either way.';
         return;
     }
 
@@ -47,9 +49,10 @@
     form.addEventListener('submit', async function onDonate(event) {
         event.preventDefault();
         const amount = form.elements.amount_usd.value;
-        const reference = (window.crypto && typeof window.crypto.randomUUID === 'function')
-            ? window.crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const reference =
+            window.crypto && typeof window.crypto.randomUUID === 'function'
+                ? window.crypto.randomUUID()
+                : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
         button.disabled = true;
         status.textContent = 'Opening PayPal…';
@@ -65,7 +68,8 @@
             if (!validPaypalUrl(data.approve_url)) throw new Error('bad_redirect');
             window.location.assign(data.approve_url);
         } catch (_) {
-            status.textContent = 'Could not open PayPal just now. The game remains free — please try again later.';
+            status.textContent =
+                'Could not open PayPal just now. The game remains free — please try again later.';
             button.disabled = false;
         }
     });
@@ -93,7 +97,9 @@
 
     const status = document.getElementById('paypalDonationStatus');
     if (outcome === 'cancel') {
-        if (status) status.textContent = 'PayPal donation cancelled. Nothing was charged — thank you for looking anyway!';
+        if (status)
+            status.textContent =
+                'PayPal donation cancelled. Nothing was charged — thank you for looking anyway!';
         // Clean the URL so a refresh does not re-report the old outcome.
         window.history.replaceState({}, document.title, '/donate.html');
         return;
@@ -102,7 +108,9 @@
 
     const orderID = (params.get('token') || '').trim();
     if (!orderID || !/^[A-Z0-9]{10,30}$/i.test(orderID)) {
-        if (status) status.textContent = 'Returned from PayPal but no order token was found. If you were charged, contact support with your PayPal receipt.';
+        if (status)
+            status.textContent =
+                'Returned from PayPal but no order token was found. If you were charged, contact support with your PayPal receipt.';
         window.history.replaceState({}, document.title, '/donate.html');
         return;
     }
@@ -132,6 +140,8 @@
         .catch(function () {
             // The order status is authoritative server-side; a transient
             // hiccup here must not double-capture. Report and stop.
-            finish('Could not confirm the tip just now. If PayPal charged you, it is safe — email the receipt to lea4botha@gmail.com and we will check.');
+            finish(
+                'Could not confirm the tip just now. If PayPal charged you, it is safe — email the receipt to lea4botha@gmail.com and we will check.'
+            );
         });
 })();

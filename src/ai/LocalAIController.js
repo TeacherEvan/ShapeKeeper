@@ -119,7 +119,9 @@ export function opponentBestGainAfter(game, lineKey) {
 
     let maxGain = 0;
     try {
-        const opponentLines = game.gameLogic.getAllPossibleLines().filter((l) => !game.lines.has(l));
+        const opponentLines = game.gameLogic
+            .getAllPossibleLines()
+            .filter((l) => !game.lines.has(l));
         for (const l of opponentLines) {
             if (game.gameLogic.wouldCompleteSquare(l)) {
                 const gain = evaluateImmediateSquareGain(game, l);

@@ -84,7 +84,7 @@ unaffected. If a ShapeKeeper sidecar is running, kill it first.
 - Online enforcement is server-side (`convex/games/turnTimer.ts`, scheduled `expireTurn`).
 - Clock resets after every move; expiry draws a random line on behalf of the current player.
 - Local clock pauses when tab hidden and during AI turns.
-- `FEATURE_LAVA_TIMER` default `false` in `constants.js`, enabled at runtime by `config.js`.
+- `FEATURE_LAVA_TIMER` default `true` in `constants.js`, overridable at runtime by `config.js`.
 - `handleTurnExpiration()` handles auto-move on expiration.
 - Timing constants live in `constants.js` (`TIMING_CONSTANTS`).
 - The turn clock controller is at `src/timing/turn-clock-controller.js`.

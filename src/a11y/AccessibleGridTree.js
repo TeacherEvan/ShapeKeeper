@@ -28,7 +28,9 @@ export class AccessibleGridTree {
      * Build or rebuild the accessible DOM tree.
      */
     buildGridDOM() {
-        const hadFocus = Boolean(this.gridElement && this.gridElement.contains(document.activeElement));
+        const hadFocus = Boolean(
+            this.gridElement && this.gridElement.contains(document.activeElement)
+        );
         if (this.gridElement && this.gridElement.parentNode) {
             this.gridElement.parentNode.removeChild(this.gridElement);
         }
