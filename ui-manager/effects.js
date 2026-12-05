@@ -41,13 +41,32 @@ export function renderPlayerEffects(game, playerNum, playerInfoElement) {
         return;
     }
 
-    const effects = game.playerEffects[playerNum];
+    const effects = game.playerEffects?.[playerNum];
     let effectsContainer = playerInfoElement.querySelector('.player-effects');
 
     if (!effectsContainer) {
         effectsContainer = document.createElement('div');
         effectsContainer.className = 'player-effects';
         playerInfoElement.appendChild(effectsContainer);
+    }
+
+    const hasAnyEffect =
+        effects &&
+        (effects.frozenTurns > 0 ||
+            effects.shieldCount > 0 ||
+            effects.doublePointsCount > 0 ||
+            effects.ghostLines > 0 ||
+            effects.bonusTurns > 0 ||
+            effects.doubleLine);
+
+    if (!hasAnyEffect) {
+        if (effectsContainer.dataset.signature === '[]') {
+            return;
+        }
+        effectsContainer.replaceChildren();
+        effectsContainer.dataset.signature = '[]';
+        effectsContainer.setAttribute('aria-label', 'No active effects');
+        return;
     }
 
     const effectDescriptors = buildEffectDescriptors(effects);

@@ -176,6 +176,17 @@ export class AchievementSystem {
         }
 
         try {
+            const rawExisting = this.storage.getItem(AchievementSystem.STORAGE_KEY);
+            if (rawExisting) {
+                const parsed = JSON.parse(rawExisting);
+                const existing = validateAchievementStore(parsed);
+                if (existing.ok) {
+                    this.store.unlocked = {
+                        ...existing.payload.unlocked,
+                        ...this.store.unlocked,
+                    };
+                }
+            }
             this.storage.setItem(AchievementSystem.STORAGE_KEY, JSON.stringify(this.store));
         } catch (error) {
             console.error('[Achievements] Failed to persist achievements:', error);
@@ -183,15 +194,19 @@ export class AchievementSystem {
     }
 
     unlock(id, unlockedAt = new Date().toISOString()) {
-        if (!DEFINITION_BY_ID.has(id) || this.store.unlocked[id]) {
+        if (!id || !DEFINITION_BY_ID.has(id) || this.store.unlocked[id]) {
             return null;
         }
 
-        this.store.unlocked[id] = unlockedAt;
+        const safeTimestamp =
+            typeof unlockedAt === 'string' && unlockedAt.length > 0
+                ? unlockedAt
+                : new Date().toISOString();
+        this.store.unlocked[id] = safeTimestamp;
         this.persist();
         return {
             ...DEFINITION_BY_ID.get(id),
-            unlockedAt,
+            unlockedAt: safeTimestamp,
         };
     }
 

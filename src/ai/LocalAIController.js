@@ -118,18 +118,20 @@ export function opponentBestGainAfter(game, lineKey) {
     game.lines.add(lineKey);
 
     let maxGain = 0;
-    const opponentLines = game.gameLogic.getAllPossibleLines().filter((l) => !game.lines.has(l));
-    for (const l of opponentLines) {
-        if (game.gameLogic.wouldCompleteSquare(l)) {
-            const gain = evaluateImmediateSquareGain(game, l);
-            if (gain > maxGain) {
-                maxGain = gain;
+    try {
+        const opponentLines = game.gameLogic.getAllPossibleLines().filter((l) => !game.lines.has(l));
+        for (const l of opponentLines) {
+            if (game.gameLogic.wouldCompleteSquare(l)) {
+                const gain = evaluateImmediateSquareGain(game, l);
+                if (gain > maxGain) {
+                    maxGain = gain;
+                }
             }
         }
-    }
-
-    if (!alreadyPresent) {
-        game.lines.delete(lineKey);
+    } finally {
+        if (!alreadyPresent) {
+            game.lines.delete(lineKey);
+        }
     }
     return maxGain;
 }
@@ -183,6 +185,10 @@ export function chooseAIMove(game) {
     }
 
     const candidateSafe = safeLines.length > 0 ? safeLines : availableLines;
+    if (game.aiDifficulty === 'medium') {
+        return pickBestSafeLine(game, candidateSafe);
+    }
+
     const searchDepth = availableLines.length <= 14 ? 4 : availableLines.length <= 22 ? 3 : 2;
     const bestMinimaxMove = findOptimalMinimaxMove(
         game.gameLogic,

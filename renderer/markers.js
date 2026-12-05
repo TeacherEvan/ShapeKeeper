@@ -76,11 +76,14 @@ export function drawSelectedDot(game) {
     game.ctx.arc(x, y, innerRingRadius + 1.5, 0, Math.PI * 2);
     game.ctx.fill();
 
-    game.ctx.strokeStyle = playerColor + '55';
+    game.ctx.strokeStyle = playerColor;
+    game.ctx.save();
+    game.ctx.globalAlpha = 0.33;
     game.ctx.lineWidth = game.isTouchDevice ? 5 : 4;
     game.ctx.beginPath();
     game.ctx.arc(x, y, outerGlowRadius * glowPulse, 0, Math.PI * 2);
     game.ctx.stroke();
+    game.ctx.restore();
 
     game.ctx.strokeStyle = playerColor;
     game.ctx.lineWidth = game.isTouchDevice ? 3.5 : 2.5;
@@ -142,7 +145,7 @@ export function drawKeyboardFocusDot(game) {
     const dotRadius = getDotRenderRadius(game.cellSize, game.isTouchDevice);
     const x = game.offsetX + game.keyboardFocusDot.col * game.cellSize;
     const y = game.offsetY + game.keyboardFocusDot.row * game.cellSize;
-    const pulseScale = 1 + Math.sin(Date.now() / 180) * 0.12;
+    const pulseScale = prefersReducedMotion() ? 1 : 1 + Math.sin(Date.now() / 180) * 0.12;
 
     game.ctx.save();
     game.ctx.strokeStyle = isDark ? 'rgba(245, 183, 39, 0.95)' : 'rgba(29, 78, 216, 0.92)';

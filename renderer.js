@@ -48,45 +48,47 @@ export class Renderer {
         this.drawLavaTimerLayer();
 
         this.game.ctx.save();
-        if (this.game.shakeIntensity > 0.1 && !prefersReducedMotion()) {
-            this.game.ctx.translate(
-                (Math.random() - 0.5) * this.game.shakeIntensity,
-                (Math.random() - 0.5) * this.game.shakeIntensity
-            );
+        try {
+            if (this.game.shakeIntensity > 0.1 && !prefersReducedMotion()) {
+                this.game.ctx.translate(
+                    (Math.random() - 0.5) * this.game.shakeIntensity,
+                    (Math.random() - 0.5) * this.game.shakeIntensity
+                );
+            }
+
+            if (this.game.screenPulse > 0 && !prefersReducedMotion()) {
+                const pulseScale = 1 + this.game.screenPulse * 0.02;
+                const centerX = this.game.logicalWidth / 2;
+                const centerY = this.game.logicalHeight / 2;
+                this.game.ctx.translate(centerX, centerY);
+                this.game.ctx.scale(pulseScale, pulseScale);
+                this.game.ctx.translate(-centerX, -centerY);
+            }
+
+            this.drawTouchVisuals();
+            this.drawHoverPreview();
+            this.drawSelectionRibbon();
+            this.drawComboFlash();
+
+            this.drawLines();
+            this.drawLineAnimations();
+            this.drawInvalidLineFlash();
+
+            this.drawSquares();
+            this.drawSquaresWithAnimations();
+
+            this.drawParticles();
+            this.drawSparkleEmojis();
+            this.drawPenaltyBoxAnimations();
+            this.drawMultiplierAnimations();
+
+            this.drawDots();
+
+            this.drawKeyboardFocusDot();
+            this.drawSelectedDot();
+        } finally {
+            this.game.ctx.restore();
         }
-
-        if (this.game.screenPulse > 0) {
-            const pulseScale = 1 + this.game.screenPulse * 0.02;
-            const centerX = this.game.logicalWidth / 2;
-            const centerY = this.game.logicalHeight / 2;
-            this.game.ctx.translate(centerX, centerY);
-            this.game.ctx.scale(pulseScale, pulseScale);
-            this.game.ctx.translate(-centerX, -centerY);
-        }
-
-        this.drawTouchVisuals();
-        this.drawHoverPreview();
-        this.drawSelectionRibbon();
-        this.drawComboFlash();
-
-        this.drawLines();
-        this.drawLineAnimations();
-        this.drawInvalidLineFlash();
-
-        this.drawSquares();
-        this.drawSquaresWithAnimations();
-
-        this.drawParticles();
-        this.drawSparkleEmojis();
-        this.drawPenaltyBoxAnimations();
-        this.drawMultiplierAnimations();
-
-        this.drawDots();
-
-        this.drawKeyboardFocusDot();
-        this.drawSelectedDot();
-
-        this.game.ctx.restore();
     }
 
     /**

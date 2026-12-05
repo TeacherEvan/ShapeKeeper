@@ -30,7 +30,13 @@ export function createClockSync(opts = {}) {
          * @returns {{rtt:number, rawOffset:number, smoothedOffset:number}}
          */
         sample(t0, tServer, t1) {
+            if (!Number.isFinite(t0) || !Number.isFinite(tServer) || !Number.isFinite(t1)) {
+                return { rtt: 0, rawOffset: offsetMs, smoothedOffset: offsetMs };
+            }
             const rtt = t1 - t0;
+            if (rtt < 0 || rtt > 30000) {
+                return { rtt: Math.max(0, rtt), rawOffset: offsetMs, smoothedOffset: offsetMs };
+            }
             const rawOffset = tServer - (t0 + t1) / 2;
             if (!hasOffset) {
                 offsetMs = rawOffset;
@@ -67,7 +73,8 @@ export function createClockSync(opts = {}) {
                 paused = true;
                 pausedServerAtStart = this.estimatedServerNow();
             }
-            const excess = Math.max(0, latencyMs - TIMING_CONSTANTS.LAG_PAUSE_THRESHOLD_MS);
+            const safeLatency = Number.isFinite(latencyMs) ? latencyMs : 0;
+            const excess = Math.max(0, safeLatency - TIMING_CONSTANTS.LAG_PAUSE_THRESHOLD_MS);
             if (excess > 0) delayBufferMs += excess;
             return { paused: true, grantedBufferMs: excess };
         },

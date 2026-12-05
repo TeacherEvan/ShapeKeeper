@@ -202,10 +202,11 @@ export function drawTouchVisuals(game) {
     const now = Date.now();
 
     game.touchVisuals.forEach((visual) => {
-        const age = now - visual.startTime;
-        const progress = age / visual.duration;
-        const alpha = 1 - progress;
-        const radius = 10 + progress * 15;
+        const duration = Math.max(1, Number(visual.duration) || 1);
+        const age = Math.max(0, now - visual.startTime);
+        const progress = Math.min(1, age / duration);
+        const alpha = Math.max(0, 1 - progress);
+        const radius = Math.max(0, 10 + progress * 15);
 
         game.ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.6})`;
         game.ctx.lineWidth = 1.5;

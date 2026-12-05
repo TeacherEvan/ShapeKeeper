@@ -438,6 +438,9 @@ export class DotsAndBoxesGame {
      * Draw line between two dots
      */
     async drawLine(dot1, dot2, { source = 'human' } = {}) {
+        if (this.isDestroyed || this.timedOut || this.gameState?.isGameOver?.()) {
+            return;
+        }
         if (this.localMode === 'ai' && source !== 'ai') {
             if (this.aiThinking || this.currentPlayer === this.aiPlayerNumber) {
                 return;
@@ -820,6 +823,8 @@ export class DotsAndBoxesGame {
             playerEffects: JSON.parse(JSON.stringify(this.playerEffects)),
             protectedSquares: [...this.protectedSquares],
             revealedMultipliers: Array.from(this.revealedMultipliers || []),
+            squareMultipliers: JSON.parse(JSON.stringify(this.squareMultipliers || {})),
+            mineCount: this.mineCount || 0,
             scores: { ...this.scores },
             squares: { ...this.squares },
         };
@@ -836,6 +841,12 @@ export class DotsAndBoxesGame {
         this.playerEffects = JSON.parse(JSON.stringify(snapshot.playerEffects));
         this.protectedSquares = new Set(snapshot.protectedSquares);
         this.revealedMultipliers = new Set(snapshot.revealedMultipliers || []);
+        if (snapshot.squareMultipliers && typeof snapshot.squareMultipliers === 'object') {
+            this.squareMultipliers = JSON.parse(JSON.stringify(snapshot.squareMultipliers));
+        }
+        if (typeof snapshot.mineCount === 'number') {
+            this.mineCount = snapshot.mineCount;
+        }
         this.comboCount = snapshot.comboCount;
         this.lastComboPlayer = snapshot.lastComboPlayer;
 
@@ -1016,6 +1027,10 @@ export class DotsAndBoxesGame {
         this.turnRemainingMs = null;
         this._localTurnClock = null;
         this.aiPlayerNumber = this.localMode === 'ai' ? 2 : null;
+        this.isLevelsMode = Boolean(payload.config.isLevelsMode);
+        this.currentLevel = Number.isInteger(payload.config.currentLevel)
+            ? payload.config.currentLevel
+            : 1;
         this.aiThinking = false;
         this.aiTurnToken += 1;
 
@@ -1104,8 +1119,11 @@ export class DotsAndBoxesGame {
         } else if (this.shouldRunLocalTurnClock()) {
             this.tickLocalTurnClock(now);
             this.handleTurnExpiration();
-        } else if (this.localTurnTimer?.enabled) {
-            this.tickLocalTurnTimer();
+        } else {
+            document.getElementById('gameScreen')?.classList.remove('turn-urgent');
+            if (this.localTurnTimer?.enabled) {
+                this.tickLocalTurnTimer();
+            }
         }
 
         if (!this.isDestroyed) {

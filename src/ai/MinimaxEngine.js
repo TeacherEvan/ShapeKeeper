@@ -138,8 +138,10 @@ function minimax(
 
     if (isMaximizing) {
         let maxEval = -Infinity;
+        let explored = 0;
         for (const { move, gain } of orderedMoves) {
             if (budget.nodes >= budget.maxNodes || Date.now() >= budget.deadline) break;
+            explored += 1;
             lines.add(move);
             let evaluation;
             try {
@@ -188,11 +190,19 @@ function minimax(
                 break; // Alpha-Beta cutoff
             }
         }
+        if (explored === 0) {
+            return {
+                score: evaluatePosition(gameLogic, lines, gridRows, gridCols, isMaximizing),
+                move: bestMove,
+            };
+        }
         return { score: maxEval, move: bestMove };
     } else {
         let minEval = Infinity;
+        let explored = 0;
         for (const { move, gain } of orderedMoves) {
             if (budget.nodes >= budget.maxNodes || Date.now() >= budget.deadline) break;
+            explored += 1;
             lines.add(move);
             let evaluation;
             try {
@@ -239,6 +249,12 @@ function minimax(
             if (beta <= alpha) {
                 break; // Alpha-Beta cutoff
             }
+        }
+        if (explored === 0) {
+            return {
+                score: evaluatePosition(gameLogic, lines, gridRows, gridCols, isMaximizing),
+                move: bestMove,
+            };
         }
         return { score: minEval, move: bestMove };
     }

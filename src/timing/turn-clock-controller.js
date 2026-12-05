@@ -46,6 +46,7 @@ export function createTurnClockController(game) {
         onAuthoritativeRoom(room) {
             if (!room) return;
             lastDurationMs = room.turnDurationMs ?? 0;
+            game.turnDurationMs = lastDurationMs;
             const nextTurnKey = room.turnEndTime ?? null;
             if (nextTurnKey !== turnKey) {
                 clearPauseTimer();
@@ -124,6 +125,7 @@ export function createTurnClockController(game) {
             clearPauseTimer();
             lastTurnEndTime = null;
             lastDurationMs = 0;
+            game.turnDurationMs = 0;
             turnKey = null;
             pendingLocalSendAt = null;
             lastSampledServerReceivedAt = null;

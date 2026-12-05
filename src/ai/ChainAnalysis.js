@@ -86,10 +86,18 @@ export function findCapturableChains(
     const analysis = analyzeBoardChains(gridRows, gridCols, lines, squares, claimedCells);
     const { cellMap } = analysis;
 
-    // Cells that currently have 3 sides filled (1 missing edge) and not yet completed
+    // Cells that currently have 3 sides filled (or 4 sides uncompleted) and not yet claimed
     const deg3Cells = analysis.cells.filter(
-        (c) => c.degree === 3 && !c.isCompleted && !c.isClaimedByShape
+        (c) => c.degree >= 3 && !c.isCompleted && !c.isClaimedByShape
     );
+
+    function sharedEdgeBetween(a, b) {
+        if (b.row === a.row - 1 && b.col === a.col) return a.edges.top;
+        if (b.row === a.row + 1 && b.col === a.col) return a.edges.bottom;
+        if (b.col === a.col - 1 && b.row === a.row) return a.edges.left;
+        if (b.col === a.col + 1 && b.row === a.row) return a.edges.right;
+        return null;
+    }
 
     const visitedCells = new Set();
     const chains = [];
@@ -99,6 +107,7 @@ export function findCapturableChains(
 
         // Trace chain forward
         const currentChainCells = [];
+        const chainEdges = [];
         let cur = startCell;
         let isLoop = false;
 
@@ -114,10 +123,11 @@ export function findCapturableChains(
             const missingEdge = cur.missingEdges[0];
             if (missingEdge) {
                 simLines.add(missingEdge);
+                chainEdges.push(missingEdge);
             }
             simSquares[cur.key] = true;
 
-            // Check if completing this edge causes a neighbor to now reach degree 3
+            // Check if completing this edge causes an open-wall neighbor to reach degree 3
             let nextCell = null;
             for (const neighborKey of cur.neighbors) {
                 const neighbor = cellMap.get(neighborKey);
@@ -127,6 +137,10 @@ export function findCapturableChains(
                     neighbor.isClaimedByShape ||
                     visitedCells.has(neighbor.key)
                 ) {
+                    continue;
+                }
+                const shared = sharedEdgeBetween(cur, neighbor);
+                if (!shared || (missingEdge !== shared && simLines.has(shared))) {
                     continue;
                 }
 
@@ -157,7 +171,8 @@ export function findCapturableChains(
 
         if (currentChainCells.length >= 4) {
             const lastCell = currentChainCells[currentChainCells.length - 1];
-            if (lastCell.neighbors.includes(startCell.key)) {
+            const closingShared = sharedEdgeBetween(lastCell, startCell);
+            if (lastCell.neighbors.includes(startCell.key) && closingShared && !lines.has(closingShared)) {
                 isLoop = true;
             }
         }
@@ -166,6 +181,7 @@ export function findCapturableChains(
             chains.push({
                 length: currentChainCells.length,
                 cells: currentChainCells,
+                edges: chainEdges,
                 closingMove: startCell.missingEdges[0],
                 type: isLoop ? 'loop' : 'chain',
             });

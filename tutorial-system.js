@@ -38,6 +38,7 @@ export class TutorialSystem {
         this.game = game;
         this.options = options;
         this.active = false;
+        this.destroyed = false;
         this.stepIndex = 0;
         this.boundSkip = () => this.handleSkip();
         this.boundExit = () => this.handleExit();
@@ -291,6 +292,9 @@ export class TutorialSystem {
     }
 
     render() {
+        if (this.destroyed) {
+            return;
+        }
         const step = this.getCurrentStep();
         const { overlay, title, message, step: stepEl, continueBtn } = this.dom;
         if (!overlay) {
@@ -322,5 +326,18 @@ export class TutorialSystem {
 
         this.game.gameState?.setupCanvas?.();
         announceStatus(`${step.title}. ${step.message}`);
+    }
+
+    destroy() {
+        if (this.destroyed) {
+            return;
+        }
+        this.destroyed = true;
+        this.active = false;
+        this.detachListeners();
+        if (this.dom?.overlay) {
+            this.dom.overlay.classList.add('hidden');
+            this.dom.overlay.dataset.tutorialStep = 'inactive';
+        }
     }
 }

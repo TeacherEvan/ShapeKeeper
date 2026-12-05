@@ -9,7 +9,9 @@ const AI_DIFFICULTIES = new Set(['easy', 'medium', 'hard']);
 const LOCAL_MODES = new Set(['human', 'ai']);
 
 function isPlainObject(value) {
-    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const keys = Object.keys(value);
+    return !keys.some((k) => k === '__proto__' || k === 'constructor' || k === 'prototype');
 }
 
 function isPlayerNumber(value) {
@@ -51,16 +53,38 @@ function validatePlayerEffects(effects) {
     });
 }
 
-export function isValidSnapshot(snapshot) {
+function isValidCanonicalLineKey(value, gridRows = 60, gridCols = 60) {
+    if (!isLineKey(value)) return false;
+    const [a, b] = value.split('-');
+    const [r1, c1] = a.split(',').map(Number);
+    const [r2, c2] = b.split(',').map(Number);
+    if (
+        r1 < 0 ||
+        c1 < 0 ||
+        r2 < 0 ||
+        c2 < 0 ||
+        r1 >= gridRows ||
+        r2 >= gridRows ||
+        c1 >= gridCols ||
+        c2 >= gridCols
+    ) {
+        return false;
+    }
+    const manhattan = Math.abs(r1 - r2) + Math.abs(c1 - c2);
+    if (manhattan !== 1) return false;
+    return r1 < r2 || (r1 === r2 && c1 < c2);
+}
+
+export function isValidSnapshot(snapshot, gridRows = 60, gridCols = 60) {
     if (!isPlainObject(snapshot)) {
         return false;
     }
 
     if (
         !Array.isArray(snapshot.lines) ||
-        !snapshot.lines.every(isLineKey) ||
+        !snapshot.lines.every((k) => isValidCanonicalLineKey(k, gridRows, gridCols)) ||
         !Array.isArray(snapshot.ghostLines) ||
-        !snapshot.ghostLines.every(isLineKey)
+        !snapshot.ghostLines.every((k) => isValidCanonicalLineKey(k, gridRows, gridCols))
     ) {
         return false;
     }
@@ -71,9 +95,16 @@ export function isValidSnapshot(snapshot) {
             (entry) =>
                 Array.isArray(entry) &&
                 entry.length === 2 &&
-                isLineKey(entry[0]) &&
+                isValidCanonicalLineKey(entry[0], gridRows, gridCols) &&
                 isLineOwnerId(entry[1])
         )
+    ) {
+        return false;
+    }
+
+    if (
+        snapshot.revealedMultipliers !== undefined &&
+        (!Array.isArray(snapshot.revealedMultipliers) || !snapshot.revealedMultipliers.every(isCellKey))
     ) {
         return false;
     }
@@ -176,12 +207,19 @@ function normalizeConfig(config) {
             ? config.turnDurationSeconds
             : 0;
 
+    const currentLevel =
+        Number.isInteger(config.currentLevel) && config.currentLevel >= 1 && config.currentLevel <= 100
+            ? config.currentLevel
+            : 1;
+
     return {
         gridSize: normalizedGridSize,
         player1Color: config.player1Color,
         player2Color: config.player2Color,
         localMode: config.localMode,
         aiDifficulty: config.aiDifficulty,
+        isLevelsMode: Boolean(config.isLevelsMode),
+        currentLevel,
         turnDurationSeconds,
         turnDurationMs: TURN_TIMER_OPTIONS_MS.includes(config.turnDurationMs)
             ? config.turnDurationMs
@@ -198,6 +236,8 @@ export function createLocalSavePayload(game) {
             aiDifficulty: game.aiDifficulty,
             gridSize: game.gridSize,
             localMode: game.localMode,
+            isLevelsMode: Boolean(game.isLevelsMode),
+            currentLevel: game.currentLevel || 1,
             player1Color: game.player1Color,
             player2Color: game.player2Color,
             turnDurationSeconds: game.turnDurationSeconds ?? 0,
@@ -233,7 +273,15 @@ export function validateLocalSavePayload(payload) {
         return { ok: false, type: 'invalid', message: 'Saved game configuration is invalid.' };
     }
 
-    if (!isValidSnapshot(payload.state) || !isValidSnapshot(payload.initialSnapshot)) {
+    const gridRows =
+        typeof config.gridSize === 'number' ? config.gridSize : config.gridSize.rows;
+    const gridCols =
+        typeof config.gridSize === 'number' ? config.gridSize : config.gridSize.cols;
+
+    if (
+        !isValidSnapshot(payload.state, gridRows, gridCols) ||
+        !isValidSnapshot(payload.initialSnapshot, gridRows, gridCols)
+    ) {
         return { ok: false, type: 'invalid', message: 'Saved game state snapshot is invalid.' };
     }
 
@@ -322,8 +370,12 @@ export function getOnlineSnapshot(roomId, storage = localStorage, now = Date.now
         const raw = storage.getItem(snapshotKey(roomId));
         if (!raw) return null;
         const record = JSON.parse(raw);
-        if (record.status === 'finished') return null;
-        if (now - (record.savedAt || 0) > TIMING_CONSTANTS.SNAPSHOT_TTL_MS) {
+        if (!record || record.status === 'finished') {
+            storage.removeItem(snapshotKey(roomId));
+            return null;
+        }
+        const savedAt = Number(record.savedAt);
+        if (!Number.isFinite(savedAt) || now - savedAt > TIMING_CONSTANTS.SNAPSHOT_TTL_MS) {
             storage.removeItem(snapshotKey(roomId));
             return null;
         }
@@ -391,7 +443,7 @@ export function purgeExpiredOnlineSnapshots(storage = localStorage, now = Date.n
     for (const k of keys) {
         const roomId = k.slice(prefix.length);
         const rec = getOnlineSnapshot(roomId, storage, now);
-        if (!rec) removed++;
+        if (!rec && !storage.getItem(k)) removed++;
     }
     return removed;
 }

@@ -23,8 +23,16 @@ export class DisposableRegistry {
             clearTimeout(timeoutId);
             return timeoutId;
         }
+        if (this.timeouts.size > 500) {
+            const oldest = this.timeouts.values().next().value;
+            if (oldest !== undefined) this.timeouts.delete(oldest);
+        }
         this.timeouts.add(timeoutId);
         return timeoutId;
+    }
+
+    removeTimeout(timeoutId) {
+        this.timeouts.delete(timeoutId);
     }
 
     /**
@@ -77,10 +85,14 @@ export class DisposableRegistry {
     addDisposable(disposable) {
         if (!disposable) return disposable;
         if (this.isDisposed) {
-            if (typeof disposable.dispose === 'function') {
-                disposable.dispose();
-            } else if (typeof disposable.destroy === 'function') {
-                disposable.destroy();
+            try {
+                if (typeof disposable.dispose === 'function') {
+                    disposable.dispose();
+                } else if (typeof disposable.destroy === 'function') {
+                    disposable.destroy();
+                }
+            } catch (e) {
+                console.error('[DisposableRegistry] Post-disposal error:', e);
             }
             return disposable;
         }

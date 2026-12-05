@@ -27,12 +27,6 @@ if (typeof window !== 'undefined') {
         configurable: true,
         get: () => FEATURE_FLAGS,
     });
+    // Export for use in HTML
+    window.DotsAndBoxesGame = DotsAndBoxesGame;
 }
-
-// Export for use in HTML
-window.DotsAndBoxesGame = DotsAndBoxesGame;
-
-// Initialize game when DOM is ready
-document.addEventListener('DOMContentLoaded', () => {
-    // Game initialization will be handled by the HTML
-});

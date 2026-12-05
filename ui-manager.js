@@ -106,24 +106,42 @@ export class UIManager {
 
         const header = player2Info?.parentElement;
         if (header) {
-            header.classList.toggle('multi-player', playerCount > 2);
+            const nextMultiPlayer = playerCount > 2;
+            if (this.lastRenderedState.isMultiPlayer !== nextMultiPlayer) {
+                header.classList.toggle('multi-player', nextMultiPlayer);
+                this.lastRenderedState.isMultiPlayer = nextMultiPlayer;
+            }
 
             const connChip = document.getElementById('connectionStatusChip');
             if (connChip) {
-                connChip.hidden = !this.game.isMultiplayer;
+                const nextHidden = !this.game.isMultiplayer;
+                if (this.lastRenderedState.connChipHidden !== nextHidden) {
+                    connChip.hidden = nextHidden;
+                    this.lastRenderedState.connChipHidden = nextHidden;
+                }
                 if (this.game.isMultiplayer && !connChip.textContent) {
                     connChip.textContent = '● Online';
                     connChip.classList.add('is-connected');
                 }
             }
 
-            // Keep Player 1 & 2 names in sync with online/AI display names
-            const p1NameEl = player1Info?.querySelector('.player-name');
-            if (p1NameEl) p1NameEl.textContent = getPlayerName(this.game, 1);
-            const p2NameEl = player2Info?.querySelector('.player-name');
-            if (p2NameEl) p2NameEl.textContent = getPlayerName(this.game, 2);
+            // Keep Player 1 & 2 names in sync only when changed (prevents 60Hz DOM mutations)
+            this.lastRenderedState.playerNames = this.lastRenderedState.playerNames || {};
+            const p1Name = getPlayerName(this.game, 1);
+            if (this.lastRenderedState.playerNames[1] !== p1Name) {
+                const p1NameEl = player1Info?.querySelector('.player-name');
+                if (p1NameEl) p1NameEl.textContent = p1Name;
+                this.lastRenderedState.playerNames[1] = p1Name;
+            }
+            const p2Name = getPlayerName(this.game, 2);
+            if (this.lastRenderedState.playerNames[2] !== p2Name) {
+                const p2NameEl = player2Info?.querySelector('.player-name');
+                if (p2NameEl) p2NameEl.textContent = p2Name;
+                this.lastRenderedState.playerNames[2] = p2Name;
+            }
 
             // Sync dynamic scorecards for players 3..N in online 3-6 player matches
+            this.lastRenderedState.dynamicPlayers = this.lastRenderedState.dynamicPlayers || {};
             for (let pNum = 3; pNum <= 6; pNum += 1) {
                 let card = document.getElementById(`player${pNum}Info`);
                 if (pNum <= playerCount) {
@@ -140,14 +158,34 @@ export class UIManager {
                         card.append(nameSpan, scoreSpan);
                         header.appendChild(card);
                     }
-                    const nameEl = card.querySelector('.player-name');
-                    const scoreEl = card.querySelector('.player-score');
-                    if (nameEl) nameEl.textContent = getPlayerName(this.game, pNum);
-                    if (scoreEl) scoreEl.textContent = String(formatScore(pNum));
-                    card.classList.toggle('active', this.game.currentPlayer === pNum);
-                    card.style.setProperty('--player-swatch', getPlayerColor(this.game, pNum));
+                    const nextName = getPlayerName(this.game, pNum);
+                    const nextScore = String(formatScore(pNum));
+                    const nextActive = this.game.currentPlayer === pNum;
+                    const nextColor = getPlayerColor(this.game, pNum);
+                    const prev = this.lastRenderedState.dynamicPlayers[pNum] || {};
+                    if (prev.name !== nextName) {
+                        const nameEl = card.querySelector('.player-name');
+                        if (nameEl) nameEl.textContent = nextName;
+                    }
+                    if (prev.score !== nextScore) {
+                        const scoreEl = card.querySelector('.player-score');
+                        if (scoreEl) scoreEl.textContent = nextScore;
+                    }
+                    if (prev.active !== nextActive) {
+                        card.classList.toggle('active', nextActive);
+                    }
+                    if (prev.color !== nextColor) {
+                        card.style.setProperty('--player-swatch', nextColor);
+                    }
+                    this.lastRenderedState.dynamicPlayers[pNum] = {
+                        name: nextName,
+                        score: nextScore,
+                        active: nextActive,
+                        color: nextColor,
+                    };
                 } else if (card) {
                     card.remove();
+                    delete this.lastRenderedState.dynamicPlayers[pNum];
                 }
             }
         }
