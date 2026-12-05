@@ -962,14 +962,14 @@ export class WelcomeAnimation {
             this.ctx.clearRect(0, 0, this.logicalWidth, this.logicalHeight);
         }
 
-        this.drawCelestialStage(this.ctx);
-
         // The sprite playground is the home screen and both side screens. On
         // the game canvas even a dimmed sprite read as a stray coloured pixel,
         // so gameplay gets a completely clean background (zero wasted strokes).
         if (this.isDimmed) {
             return;
         }
+
+        this.drawCelestialStage(this.ctx);
         const particleAlpha = 0.85;
 
         // Draw connections first (behind particles)
