@@ -135,3 +135,12 @@
         transform: rotate(360deg);
     }
 }
+
+@media (prefers-reduced-motion: reduce) {
+    .skeleton-dot,
+    .skeleton-text,
+    .skeleton-pulse,
+    .loading-spinner {
+        animation: none;
+    }
+}

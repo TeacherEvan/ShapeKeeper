@@ -676,6 +676,7 @@
     inset: 0;
     pointer-events: none;
     z-index: 50;
+    background-image: none;
     box-shadow: inset 0 0 70px rgba(255, 45, 0, 0.45), inset 0 0 120px rgba(255, 0, 0, 0.25);
     animation: urgentVignettePulse 0.5s infinite alternate ease-in-out;
 }
@@ -695,7 +696,7 @@
     z-index: 100;
     right: 16px;
     bottom: calc(86px + env(safe-area-inset-bottom));
-    max-width: 380px;
+    max-width: min(380px, calc(100vw - 32px));
     padding: 14px 18px;
     background: var(--surface-layer-2);
     border: 2px solid var(--accent-primary, #f5b727);
@@ -885,6 +886,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+    #gameScreen.turn-urgent::after {
+        animation: none;
+        opacity: 0.75;
+    }
+
     .turn-notice-bubble.active {
         animation: none;
         opacity: 1;

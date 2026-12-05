@@ -17,7 +17,7 @@
                 color-scheme: dark;
                 --ink: #f6f3eb;
                 --muted: #b9c2d1;
-                --tertiary: #8491a6;
+                --tertiary: #9aa6ba;
                 --gold: #f5b727;
                 --gold-bright: #ffd15c;
                 --panel: #131822;
@@ -47,8 +47,11 @@
             }
 
             .back {
-                display: inline-block;
-                margin-bottom: 18px;
+                display: inline-flex;
+                align-items: center;
+                min-height: 44px;
+                padding: 8px 4px;
+                margin-bottom: 10px;
                 color: var(--muted);
                 text-decoration: none;
                 font-size: 0.9rem;
@@ -147,8 +150,11 @@
             }
 
             .secondary {
-                display: inline-block;
-                margin-top: 14px;
+                display: inline-flex;
+                align-items: center;
+                min-height: 44px;
+                padding: 8px 4px;
+                margin-top: 8px;
                 color: var(--muted);
                 font-size: 0.9rem;
             }
@@ -176,7 +182,7 @@
 
             .paypal-donation select {
                 width: 100%;
-                min-height: 42px;
+                min-height: 44px;
                 margin-top: 6px;
                 padding: 8px 10px;
                 border: 1px solid var(--line);
@@ -243,9 +249,19 @@
             }
 
             .wise-link {
+                display: inline-flex;
+                align-items: center;
+                min-height: 44px;
+                padding: 8px 4px;
                 color: var(--gold-bright);
                 font-size: 0.85rem;
                 overflow-wrap: anywhere;
+            }
+
+            @media (forced-colors: active) {
+                .button {
+                    border: 2px solid ButtonText;
+                }
             }
 
             .tip-note {
