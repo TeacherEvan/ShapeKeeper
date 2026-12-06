@@ -282,6 +282,7 @@ describe('Payment security audit regressions', () => {
         expect(getValidateUrl()).toBe('/api/license/validate');
 
         document.body.innerHTML = `
+            <a id="brandPlateLink" href="/checkout.html">Logo</a>
             <div id="payShortcut" hidden>
                 <a id="payShortcutUnlock" href="/checkout.html" hidden>Unlock</a>
                 <a id="payShortcutTip" href="donate.html" hidden>Tip</a>
@@ -290,12 +291,19 @@ describe('Payment security audit regressions', () => {
         window.PAYWALL_ENABLED = true;
         window.UNLOCK_CHECKOUT_URL = '/checkout.html';
         window.DONATION_URL = 'javascript:alert(3)';
-        LevelsProgress.setEntitled(true);
 
+        LevelsProgress.setEntitled(false);
+        initializePayShortcut();
+        expect(document.getElementById('brandPlateLink').getAttribute('href')).toBe(
+            '/checkout.html'
+        );
+
+        LevelsProgress.setEntitled(true);
         const result = initializePayShortcut();
         expect(result.initialized).toBe(true);
         expect(document.getElementById('payShortcutUnlock').hidden).toBe(true);
         expect(document.getElementById('payShortcutTip').getAttribute('href')).toBe('donate.html');
+        expect(document.getElementById('brandPlateLink').getAttribute('href')).toBe('donate.html');
     });
 
     it('deriveLicenceKey stays identical across Vercel and Convex modules', async () => {
@@ -303,5 +311,100 @@ describe('Payment security audit regressions', () => {
         const secret = 'sk_test_parity_check';
         const ref = 'SK-TestRef_12345';
         expect(await vercelDerive(ref, secret)).toBe(await deriveLicenceKey(ref, secret));
+    });
+
+    it('paystack verify supports kind:tip without minting a licence and keeps SKTIP- refs isolated', async () => {
+        const prevSecret = process.env.PAYSTACK_SECRET_KEY;
+        const prevCurrency = process.env.PAYSTACK_CURRENCY;
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + 'a'.repeat(40);
+        process.env.PAYSTACK_CURRENCY = 'ZAR';
+        try {
+            const { default: verifyHandler } = await import('../api/paystack/verify.js');
+
+            // 1. Valid tip succeeds without key
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async () => ({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        status: true,
+                        data: { status: 'success', amount: 2000, currency: 'ZAR' },
+                    }),
+                }))
+            );
+            const okRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.51',
+                    },
+                    body: { kind: 'tip', reference: 'SKTIP-abcd1234', amountKobo: 2000 },
+                },
+                okRes
+            );
+            expect(okRes.statusCode).toBe(200);
+            expect(okRes.body).toEqual({
+                ok: true,
+                tip: true,
+                amountKobo: 2000,
+                currency: 'ZAR',
+                unlocked: false,
+            });
+            expect(okRes.body.key).toBeUndefined();
+
+            // 2. Non-SKTIP ref rejected on kind:'tip'
+            const badRefRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.52',
+                    },
+                    body: { kind: 'tip', reference: 'SK-UNLOCK1234', amountKobo: 2000 },
+                },
+                badRefRes
+            );
+            expect(badRefRes.statusCode).toBe(400);
+
+            // 3. Unlisted tip amount rejected
+            const badAmtRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.53',
+                    },
+                    body: { kind: 'tip', reference: 'SKTIP-abcd1234', amountKobo: 1800 },
+                },
+                badAmtRes
+            );
+            expect(badAmtRes.statusCode).toBe(400);
+
+            // 4. SKTIP- ref cannot be used to unlock levels
+            const unlockAttemptRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.54',
+                    },
+                    body: { reference: 'SKTIP-abcd1234' },
+                },
+                unlockAttemptRes
+            );
+            expect(unlockAttemptRes.statusCode).toBe(400);
+        } finally {
+            vi.unstubAllGlobals();
+            if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+            else process.env.PAYSTACK_SECRET_KEY = prevSecret;
+            if (prevCurrency === undefined) delete process.env.PAYSTACK_CURRENCY;
+            else process.env.PAYSTACK_CURRENCY = prevCurrency;
+        }
     });
 });

@@ -159,3 +159,44 @@ describe('config/paywall activation semantics under the build injector', () => {
         expect(gate).toContain("DEFAULT_VALIDATE_URL = '/api/license/validate'");
     });
 });
+
+describe('Paystack voluntary tip rail & clickable ShapeKeeper logo', () => {
+    it('donate.html loads donation-paystack.js CSP-safely with no inline scripts or forbidden words in Wise', () => {
+        const donate = read('donate.html');
+        expect(donate).toContain('id="paystackDonationForm"');
+        expect(donate).toContain('src="/scripts/donation-paystack.js"');
+        const htmlNoComments = donate.replace(/<!--[\s\S]*?-->/g, '');
+        const inline = htmlNoComments.match(/<script(?![^>]*src=)[^>]*>[\s\S]*?<\/script>/g) || [];
+        expect(inline).toEqual([]);
+
+        const wiseStart = donate.indexOf('id="wiseDonation"');
+        const wiseEnd = donate.indexOf('</section>', wiseStart);
+        const wiseSection = donate.slice(wiseStart, wiseEnd).toLowerCase();
+        for (const forbidden of ['unlock', 'perk', 'bonus', 'priority', 'early access']) {
+            expect(wiseSection).not.toContain(forbidden);
+        }
+    });
+
+    it('scripts/donation-paystack.js uses plain callbacks, SKTIP- refs, kind:tip, and never mints keys', () => {
+        const tipScript = read('scripts/donation-paystack.js');
+        expect(tipScript).toContain('SKTIP-');
+        expect(tipScript).toContain("kind: 'tip'");
+        expect(tipScript).not.toMatch(/callback:\s*async/);
+        expect(tipScript).not.toMatch(/onClose:\s*async/);
+        expect(tipScript).not.toContain('paystack_licence_key');
+    });
+
+    it('index.html wraps the brand-plate logo image in brand-plate-link and vercel.json allows Paystack on donate.html', () => {
+        const index = read('index.html');
+        expect(index).toContain('data-testid="brand-plate-link"');
+        expect(index).toContain('id="brandPlateLink"');
+        const plateLinkAt = index.indexOf('id="brandPlateLink"');
+        const plateImgAt = index.indexOf('class="brand-plate"');
+        expect(plateLinkAt).toBeGreaterThan(-1);
+        expect(plateLinkAt).toBeLessThan(plateImgAt);
+
+        const vercel = read('vercel.json');
+        expect(vercel).toContain('"/donate.html"');
+        expect(vercel).toContain('https://checkout.paystack.com');
+    });
+});

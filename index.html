@@ -79,14 +79,22 @@
                 <div id="homeMenuLayer" class="home-menu-layer">
                     <div class="welcome-container">
                         <figure class="brand-plate-frame">
-                            <img
-                                class="brand-plate"
-                                src="assets/branding/shape-keeper-plate.jpg"
-                                alt="The Shape Keeper: a hooded figure holding a glowing polyhedron among neon geometric shapes"
-                                width="384"
-                                height="216"
-                                decoding="async"
-                            />
+                            <a
+                                class="brand-plate-link"
+                                id="brandPlateLink"
+                                data-testid="brand-plate-link"
+                                href="/checkout.html"
+                                aria-label="Unlock or support ShapeKeeper with Paystack"
+                            >
+                                <img
+                                    class="brand-plate"
+                                    src="assets/branding/shape-keeper-plate.jpg"
+                                    alt="The Shape Keeper: a hooded figure holding a glowing polyhedron among neon geometric shapes"
+                                    width="384"
+                                    height="216"
+                                    decoding="async"
+                                />
+                            </a>
                         </figure>
                         <h1 id="mainMenuTitle">
                             <span class="wordmark-shape">Shape</span><span class="wordmark-keeper"

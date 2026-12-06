@@ -20,6 +20,8 @@ import {
 import { logger } from '../lib/logger.js';
 
 const PAYSTACK_API = 'https://api.paystack.co/transaction/verify/';
+const ALLOWED_TIP_KOBO = new Set([1000, 2000, 5000, 10000]); // R10, R20, R50, R100
+const TIP_REF_RE = /^SKTIP-[A-Za-z0-9_-]{8,48}$/;
 
 export default async function handler(req, res) {
     applySecurityHeaders(res);
@@ -45,9 +47,33 @@ export default async function handler(req, res) {
             .json({ ok: false, reason: 'Too many requests. Try again later.', rateLimit });
     }
 
-    const expectedKobo = getExpectedKobo();
-    if (expectedKobo === null) {
-        return res.status(503).json({ ok: false, reason: 'Payments misconfigured' });
+    const isTip = req.body?.kind === 'tip';
+    const rawReference = req.body?.reference;
+    const reference = typeof rawReference === 'string' ? rawReference.trim() : '';
+
+    let tipAmountKobo = null;
+    let expectedKobo = null;
+    if (isTip) {
+        if (!reference || !TIP_REF_RE.test(reference)) {
+            return res.status(400).json({ ok: false, reason: 'Invalid tip payment reference' });
+        }
+        tipAmountKobo = Number(req.body?.amountKobo);
+        if (!Number.isInteger(tipAmountKobo) || !ALLOWED_TIP_KOBO.has(tipAmountKobo)) {
+            return res.status(400).json({ ok: false, reason: 'Invalid tip amount' });
+        }
+    } else {
+        expectedKobo = getExpectedKobo();
+        if (expectedKobo === null) {
+            return res.status(503).json({ ok: false, reason: 'Payments misconfigured' });
+        }
+        if (!reference || !/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
+            return res.status(400).json({ ok: false, reason: 'Invalid payment reference' });
+        }
+        if (/^SKTIP-/i.test(reference)) {
+            return res
+                .status(400)
+                .json({ ok: false, reason: 'Tip references cannot unlock levels' });
+        }
     }
 
     const secret = process.env.PAYSTACK_SECRET_KEY;
@@ -55,12 +81,6 @@ export default async function handler(req, res) {
         return res
             .status(503)
             .json({ ok: false, reason: 'Payments not configured - secret missing' });
-    }
-
-    const rawReference = req.body?.reference;
-    const reference = typeof rawReference === 'string' ? rawReference.trim() : '';
-    if (!reference || !/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
-        return res.status(400).json({ ok: false, reason: 'Invalid payment reference' });
     }
 
     try {
@@ -77,6 +97,21 @@ export default async function handler(req, res) {
         if (!response.ok) throw new Error(`Paystack ${response.status}`);
         const payload = await response.json();
         const data = payload?.data;
+
+        if (isTip) {
+            if (!paymentMatchesOrder(data, tipAmountKobo, getExpectedCurrency())) {
+                return res
+                    .status(402)
+                    .json({ ok: false, reason: 'Tip payment did not match the selected amount.' });
+            }
+            return res.status(200).json({
+                ok: true,
+                tip: true,
+                amountKobo: Number(data.amount),
+                currency: getExpectedCurrency(),
+                unlocked: false,
+            });
+        }
 
         if (!paymentMatchesOrder(data, expectedKobo, getExpectedCurrency())) {
             return res.status(402).json({ ok: false, reason: 'Payment did not match the order' });

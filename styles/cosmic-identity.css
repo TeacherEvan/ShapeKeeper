@@ -184,6 +184,15 @@
     outline-offset: 2px;
 }
 
+.brand-plate-link .brand-plate {
+    cursor: pointer;
+}
+
+.brand-plate-link:focus-visible .brand-plate {
+    outline: 3px solid var(--accent-primary);
+    outline-offset: 4px;
+}
+
 .brand-plate {
     display: block;
     width: min(88%, 340px);

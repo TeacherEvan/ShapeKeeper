@@ -164,7 +164,8 @@
                 color: var(--gold);
             }
 
-            .paypal-donation {
+            .paypal-donation,
+            .paystack-donation {
                 display: grid;
                 gap: 10px;
                 margin: 22px auto 8px;
@@ -176,12 +177,22 @@
                 text-align: left;
             }
 
-            .paypal-donation label {
+            .paystack-donation h2 {
+                margin: 0;
+                color: var(--ink);
+                font-size: 1rem;
+                font-weight: 700;
+            }
+
+            .paypal-donation label,
+            .paystack-donation label {
                 color: var(--muted);
                 font-size: 0.85rem;
             }
 
-            .paypal-donation select {
+            .paypal-donation select,
+            .paystack-donation select,
+            .paystack-donation input {
                 width: 100%;
                 min-height: 44px;
                 margin-top: 6px;
@@ -193,14 +204,16 @@
                 font: inherit;
             }
 
-            .paypal-donation .button[disabled] {
+            .paypal-donation .button[disabled],
+            .paystack-donation .button[disabled] {
                 opacity: 0.45;
                 cursor: not-allowed;
                 transform: none;
                 box-shadow: none;
             }
 
-            #paypalDonationStatus {
+            #paypalDonationStatus,
+            #paystackDonationStatus {
                 margin: 0;
                 color: var(--tertiary);
                 font-size: 0.8rem;
@@ -218,6 +231,7 @@
             }
 
             .tip-platforms .paypal-donation,
+            .tip-platforms .paystack-donation,
             .wise-donation {
                 margin: 0;
                 max-width: none;
@@ -276,6 +290,10 @@
                 .tip-platforms {
                     grid-template-columns: 1fr 1fr;
                 }
+
+                .tip-platforms .paystack-donation {
+                    grid-column: 1 / -1;
+                }
             }
 
             @media (prefers-reduced-motion: reduce) {
@@ -301,6 +319,42 @@
                 </p>
 
                 <div class="tip-platforms">
+                    <form
+                        class="paystack-donation"
+                        id="paystackDonationForm"
+                        data-testid="paystack-donation-form"
+                        novalidate
+                    >
+                        <h2>Tip with Paystack (ZAR)</h2>
+                        <label for="paystackDonationAmount">
+                            Tip amount (ZAR)
+                            <select id="paystackDonationAmount" name="amount_zar">
+                                <option value="10">R10</option>
+                                <option value="20" selected>R20</option>
+                                <option value="50">R50</option>
+                                <option value="100">R100</option>
+                            </select>
+                        </label>
+                        <label for="paystackDonationEmail">
+                            Receipt email
+                            <input
+                                id="paystackDonationEmail"
+                                name="email"
+                                type="email"
+                                autocomplete="email"
+                                inputmode="email"
+                                placeholder="you@example.com"
+                                required
+                            />
+                        </label>
+                        <button class="button" id="paystackDonationButton" type="submit" disabled>
+                            Tip R20 with Paystack
+                        </button>
+                        <p id="paystackDonationStatus" role="status">
+                            Voluntary tip via Paystack (ZAR). Nothing is unlocked by tipping.
+                        </p>
+                    </form>
+
                     <form class="paypal-donation" id="paypalDonationForm" novalidate>
                         <label for="paypalDonationAmount">
                             Donate with PayPal (USD)
@@ -350,6 +404,7 @@
             </section>
         </main>
         <script src="/config.js"></script>
+        <script src="/scripts/donation-paystack.js" defer></script>
         <script src="/scripts/donation-paypal.js" defer></script>
         <script src="/scripts/donation-wise.js" defer></script>
     </body>
