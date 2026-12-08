@@ -1,4 +1,4 @@
-// Deterministic licence-key derivation tests (api/lib/derive.mjs)
+// Deterministic licence-key derivation tests (api/_lib/derive.mjs)
 // Run with: npx vitest run tests/derive.test.js
 //
 // Both rails (Vercel verify + the Convex bridge/webhook) must derive the SAME
@@ -7,7 +7,7 @@
 // pins test the JS side and its contract.
 
 import { describe, it, expect } from 'vitest';
-import { deriveLicenceKey } from '../api/lib/derive.mjs';
+import { deriveLicenceKey } from '../api/_lib/derive.mjs';
 
 const SECRET = 'sk_test_derivationpinsecret0000000000000000';
 const KEY_SHAPE = /^SK-[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/;

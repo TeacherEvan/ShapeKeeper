@@ -80,52 +80,62 @@ function main() {
     // PAYSTACK_PUBLIC_KEY
     content = content.replace(
         /window\.PAYSTACK_PUBLIC_KEY\s*=\s*['"][^'"]*['"]/,
-        `window.PAYSTACK_PUBLIC_KEY = ${jsSingleQuoted(paystackPublicKey)}`
+        () => `window.PAYSTACK_PUBLIC_KEY = ${jsSingleQuoted(paystackPublicKey)}`
     );
 
     // PAYSTACK_AMOUNT_KOBO
     content = content.replace(
         /window\.PAYSTACK_AMOUNT_KOBO\s*=\s*\d+/,
-        `window.PAYSTACK_AMOUNT_KOBO = ${paystackAmountKobo}`
+        () => `window.PAYSTACK_AMOUNT_KOBO = ${paystackAmountKobo}`
     );
 
     // PAYWALL_ENABLED (preserve template expression unless explicitly overridden via env)
     if (paywallEnabledOverride !== '') {
         content = content.replace(
             /window\.PAYWALL_ENABLED\s*=\s*window\.PAYSTACK_PUBLIC_KEY\.length\s*>\s*0/,
-            `window.PAYWALL_ENABLED = ${paywallEnabledFinal}`
+            () => `window.PAYWALL_ENABLED = ${paywallEnabledFinal}`
         );
     }
 
     // CONVEX_URL
     content = content.replace(
         /window\.CONVEX_URL\s*=\s*['"][^'"]*['"]/,
-        `window.CONVEX_URL = ${jsSingleQuoted(convexUrl)}`
+        () => `window.CONVEX_URL = ${jsSingleQuoted(convexUrl)}`
+    );
+
+    // LICENSE_VALIDATE_URL (derive from CONVEX_URL or explicit override)
+    const explicitLicenseValidateUrl = getEnv('LICENSE_VALIDATE_URL');
+    const derivedLicenseValidateUrl =
+        explicitLicenseValidateUrl ||
+        `${convexUrl.replace(/\.convex\.cloud\/?$/, '.convex.site')}/license/validate`;
+    content = content.replace(
+        /window\.LICENSE_VALIDATE_URL\s*=\s*['"][^'"]*['"]/,
+        () => `window.LICENSE_VALIDATE_URL = ${jsSingleQuoted(derivedLicenseValidateUrl)}`
     );
 
     // PAYPAL_DONATION_ENDPOINT
     content = content.replace(
         /window\.PAYPAL_DONATION_ENDPOINT\s*=\s*['"][^'"]*['"]/,
-        `window.PAYPAL_DONATION_ENDPOINT = ${jsSingleQuoted(paypalDonationFinal)}`
+        () => `window.PAYPAL_DONATION_ENDPOINT = ${jsSingleQuoted(paypalDonationFinal)}`
     );
 
     // WISE_DONATION_URL
     content = content.replace(
         /window\.WISE_DONATION_URL\s*=\s*['"][^'"]*['"]/,
-        `window.WISE_DONATION_URL = ${jsSingleQuoted(wiseDonationUrl)}`
+        () => `window.WISE_DONATION_URL = ${jsSingleQuoted(wiseDonationUrl)}`
     );
 
     // DONATION_URL
     content = content.replace(
         /window\.DONATION_URL\s*=\s*['"][^'"]*['"]/,
-        `window.DONATION_URL = ${jsSingleQuoted(donationUrl)}`
+        () => `window.DONATION_URL = ${jsSingleQuoted(donationUrl)}`
     );
 
     // UNLOCK_CHECKOUT_URL (preserve template expression unless explicitly overridden via env key)
     if (process.env.PAYSTACK_PUBLIC_KEY !== undefined && paystackPublicKey !== '') {
         content = content.replace(
             /window\.UNLOCK_CHECKOUT_URL\s*=\s*window\.PAYSTACK_PUBLIC_KEY\s*\?\s*['"][^'"]*['"]\s*:\s*['"]['"]/,
-            `window.UNLOCK_CHECKOUT_URL = '/checkout.html'`
+            () => `window.UNLOCK_CHECKOUT_URL = '/checkout.html'`
         );
     }
 

@@ -52,20 +52,28 @@ function presentVerifiedKey(key, reference, msg, keyDisplay) {
     const actions = document.getElementById('postPurchaseActions');
     const copyBtn = document.getElementById('copyKeyBtn');
     if (actions) actions.hidden = false;
-    if (copyBtn && copyBtn.dataset.wired !== 'true') {
-        copyBtn.dataset.wired = 'true';
-        copyBtn.addEventListener('click', async () => {
-            try {
-                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-                    await navigator.clipboard.writeText(key);
-                    copyBtn.textContent = 'Copied!';
-                    return;
+    if (copyBtn) {
+        copyBtn.dataset.key = key;
+        if (copyBtn.dataset.wired !== 'true') {
+            copyBtn.dataset.wired = 'true';
+            copyBtn.addEventListener('click', async () => {
+                const currentKey = copyBtn.dataset.key || '';
+                try {
+                    if (
+                        currentKey &&
+                        navigator.clipboard &&
+                        typeof navigator.clipboard.writeText === 'function'
+                    ) {
+                        await navigator.clipboard.writeText(currentKey);
+                        copyBtn.textContent = 'Copied!';
+                        return;
+                    }
+                } catch {
+                    // Fall through to manual-copy guidance.
                 }
-            } catch {
-                // Fall through to manual-copy guidance.
-            }
-            copyBtn.textContent = 'Select and copy the key above';
-        });
+                copyBtn.textContent = 'Select and copy the key above';
+            });
+        }
     }
 }
 
@@ -77,7 +85,10 @@ function initPaystack() {
     const publicKey = window.PAYSTACK_PUBLIC_KEY || '';
     const verifyUrl = window.PAYSTACK_VERIFY_URL || '';
     const amountKobo = window.PAYSTACK_AMOUNT_KOBO || 1800;
+    const payLabel = `Pay R${Math.round(amountKobo / 100)} with Paystack`;
     const emailInput = document.getElementById('email');
+    let paymentStatusLocked = false;
+    let verifying = false;
 
     const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -101,8 +112,10 @@ function initPaystack() {
 
     function wireButton() {
         btn.disabled = false;
-        btn.textContent = 'Pay R18 with Paystack';
-        msg.textContent = '';
+        btn.textContent = payLabel;
+        if (!paymentStatusLocked) {
+            msg.textContent = '';
+        }
 
         if (btn.dataset.wired === 'true') return;
         btn.dataset.wired = 'true';
@@ -135,12 +148,15 @@ function initPaystack() {
                     // functions fail ('[object AsyncFunction]') and setup() throws
                     // 'Attribute callback must be a valid function'. Keep these plain.
                     callback: function (response) {
+                        verifying = true;
+                        paymentStatusLocked = true;
                         verifyAndDeliverKey(response.reference);
                     },
                     onClose: function () {
+                        if (verifying || paymentStatusLocked) return;
                         msg.textContent = 'Payment window closed. No charge was made.';
                         btn.disabled = false;
-                        btn.textContent = 'Pay R18 with Paystack';
+                        btn.textContent = payLabel;
                     },
                 });
                 handler.openIframe();
@@ -150,35 +166,45 @@ function initPaystack() {
                     (err && err.message ? err.message : 'unknown error') +
                     ')';
                 btn.disabled = false;
-                btn.textContent = 'Pay R18 with Paystack';
+                btn.textContent = payLabel;
             }
         });
     }
 
     async function verifyAndDeliverKey(reference) {
+        verifying = true;
+        paymentStatusLocked = true;
         msg.textContent = 'Verifying payment…';
         try {
             const verifyRes = await fetch(verifyUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                signal:
+                    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                        ? AbortSignal.timeout(15_000)
+                        : undefined,
                 body: JSON.stringify({ reference }),
             });
-            const data = await verifyRes.json();
-            if (!verifyRes.ok) throw new Error(data.reason || 'Verification failed');
+            const data = await verifyRes.json().catch(() => null);
+            if (!verifyRes.ok) {
+                throw new Error((data && data.reason) || 'Verification failed');
+            }
 
-            if (data.ok && data.key) {
+            if (data && data.ok && data.key) {
                 presentVerifiedKey(data.key, reference, msg, keyDisplay);
             } else {
-                throw new Error(data.reason || 'Payment could not be verified');
+                throw new Error((data && data.reason) || 'Payment could not be verified');
             }
         } catch (err) {
-            msg.textContent =
-                err.message ||
-                'Verification failed. Please contact support with your reference: ' + reference;
+            const baseMsg = (err && err.message) || 'Verification failed.';
+            msg.textContent = baseMsg.includes(reference)
+                ? baseMsg
+                : `${baseMsg} Support reference: ${reference}`;
             keyDisplay.classList.remove('show');
         } finally {
+            verifying = false;
             btn.disabled = false;
-            btn.textContent = 'Pay R18 with Paystack';
+            btn.textContent = payLabel;
         }
     }
 

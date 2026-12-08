@@ -135,6 +135,11 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     credentials: 'same-origin',
+                    signal:
+                        typeof AbortSignal !== 'undefined' &&
+                        typeof AbortSignal.timeout === 'function'
+                            ? AbortSignal.timeout(15_000)
+                            : undefined,
                     body: JSON.stringify(body),
                 });
                 const data = await response.json().catch(() => null);
@@ -263,6 +268,7 @@
                             verifyTip(verifiedRef, amountKobo, zar);
                         },
                         onClose: function () {
+                            if (verifyingTip || tipStatusLocked) return;
                             clearPendingTip();
                             button.removeAttribute('aria-busy');
                             status.textContent = 'Tip window closed. No charge was made.';

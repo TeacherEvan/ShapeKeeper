@@ -8,13 +8,13 @@ import {
     checkRateLimit,
     isRefunded,
     LICENSE_KEY_SHAPE,
-} from '../lib/license-store.js';
+} from '../_lib/license-store.js';
 import {
     applySecurityHeaders,
     applyCors,
     getClientIp,
     setRateLimitHeaders,
-} from '../lib/http-security.js';
+} from '../_lib/http-security.js';
 
 export default async function handler(req, res) {
     applySecurityHeaders(res);

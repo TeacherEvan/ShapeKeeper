@@ -1,5 +1,5 @@
 import { v } from 'convex/values';
-import { internalMutation, internalQuery, mutation } from './_generated/server';
+import { internalMutation, internalQuery } from './_generated/server';
 import { checkRateLimit } from './rateLimit';
 
 /**
@@ -57,15 +57,28 @@ export const issue = internalMutation({
 });
 
 /** Validation lookup used by POST /license/validate. */
+export async function getByHashHandler(ctx: any, args: { keyHash: string }) {
+    const row = await ctx.db
+        .query('paystackLicences')
+        .withIndex('by_key_hash', (q: any) => q.eq('keyHash', args.keyHash))
+        .first();
+    if (!row || row.status !== 'active') {
+        return { valid: false };
+    }
+    // Defense-in-depth: never validate an active row if a refund tombstone exists.
+    if (row.reference) {
+        const refunded = await ctx.db
+            .query('paystackRefunds')
+            .withIndex('by_reference', (q: any) => q.eq('reference', row.reference))
+            .first();
+        if (refunded) return { valid: false };
+    }
+    return { valid: true };
+}
+
 export const getByHash = internalQuery({
     args: { keyHash: v.string() },
-    handler: async (ctx, args) => {
-        const row = await ctx.db
-            .query('paystackLicences')
-            .withIndex('by_key_hash', (q) => q.eq('keyHash', args.keyHash))
-            .first();
-        return row ? { valid: row.status === 'active' } : { valid: false };
-    },
+    handler: getByHashHandler,
 });
 
 /** Re-display the key when a buyer returns to checkout with their reference. */
@@ -82,20 +95,35 @@ export const getByReference = internalQuery({
     },
 });
 
-/** Refund/dispute path: revoke by Paystack reference. */
+/**
+ * Refund/dispute path: atomically tombstone in paystackRefunds AND revoke
+ * any matching paystackLicences row in one Convex mutation.
+ */
+export async function revokeByReferenceHandler(ctx: any, args: { reference: string }) {
+    const existingRefund = await ctx.db
+        .query('paystackRefunds')
+        .withIndex('by_reference', (q: any) => q.eq('reference', args.reference))
+        .first();
+    if (!existingRefund) {
+        await ctx.db.insert('paystackRefunds', {
+            reference: args.reference,
+            createdAt: Date.now(),
+        });
+    }
+    const row = await ctx.db
+        .query('paystackLicences')
+        .withIndex('by_reference', (q: any) => q.eq('reference', args.reference))
+        .first();
+    if (!row) return { revoked: false, matched: false };
+    if (row.status !== 'revoked') {
+        await ctx.db.patch(row._id, { status: 'revoked', revokedAt: Date.now() });
+    }
+    return { revoked: true, matched: true };
+}
+
 export const revokeByReference = internalMutation({
     args: { reference: v.string() },
-    handler: async (ctx, args) => {
-        const row = await ctx.db
-            .query('paystackLicences')
-            .withIndex('by_reference', (q) => q.eq('reference', args.reference))
-            .first();
-        if (!row) return { revoked: false, matched: false };
-        if (row.status !== 'revoked') {
-            await ctx.db.patch(row._id, { status: 'revoked', revokedAt: Date.now() });
-        }
-        return { revoked: true, matched: true };
-    },
+    handler: revokeByReferenceHandler,
 });
 
 /** Record a refund independently of whether a licence row exists yet. */
@@ -107,7 +135,10 @@ export const markRefunded = internalMutation({
             .withIndex('by_reference', (q) => q.eq('reference', args.reference))
             .first();
         if (existing) return { created: false };
-        await ctx.db.insert('paystackRefunds', { reference: args.reference, createdAt: Date.now() });
+        await ctx.db.insert('paystackRefunds', {
+            reference: args.reference,
+            createdAt: Date.now(),
+        });
         return { created: true };
     },
 });
@@ -138,9 +169,21 @@ export const consumeHttpRateLimit = internalMutation({
  * Then deploy tighten schema (Step 3) to drop the columns.
  */
 export const migrateKeysPublic = internalMutation({
-    args: {},
-    handler: async (ctx, _args) => {
-        const rows = await ctx.db.query('paystackLicences').take(200);
+    args: { cursor: v.optional(v.union(v.string(), v.null())) },
+    handler: async (ctx, args) => {
+        const query = ctx.db.query('paystackLicences');
+        let rows;
+        let continueCursor: string | null = null;
+        let isDone = true;
+        if (typeof query.paginate === 'function') {
+            const page = await query.paginate({ numItems: 200, cursor: args.cursor ?? null });
+            rows = page.page;
+            continueCursor = page.continueCursor;
+            isDone = page.isDone;
+        } else {
+            rows = await query.take(200);
+            isDone = rows.length < 200;
+        }
         let cleared = 0;
         for (const row of rows) {
             if (row.key !== undefined || row.email !== undefined) {
@@ -148,6 +191,6 @@ export const migrateKeysPublic = internalMutation({
                 cleared++;
             }
         }
-        return { cleared, hasMore: rows.length === 200 };
+        return { cleared, continueCursor, isDone, hasMore: !isDone };
     },
 });

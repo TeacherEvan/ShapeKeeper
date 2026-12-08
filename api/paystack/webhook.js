@@ -14,15 +14,15 @@ import {
     revokeByReference,
     isRefunded,
     persistBridgeRevoke,
-} from '../lib/license-store.js';
-import { applySecurityHeaders } from '../lib/http-security.js';
+} from '../_lib/license-store.js';
+import { applySecurityHeaders } from '../_lib/http-security.js';
 import {
     logger,
     alertSignatureFailure,
     alertRefundedCharge,
     alertUnhandledEvent,
     alertWebhookError,
-} from '../lib/logger.js';
+} from '../_lib/logger.js';
 
 // Vercel Node serverless: disable automatic body parsing so we can hash the
 // exact bytes Paystack signed. With bodyParser true, req.body is a re-arsed
@@ -155,12 +155,6 @@ export default async function handler(req, res) {
 
         switch (eventType) {
             case 'charge.success': {
-                // Payment went through. The licence is normally minted by the
-                // /verify endpoint; a missing verify (closed tab, retry race)
-                // is healed next time the buyer's reference is verified, and
-                // the Convex webhook path mints here. What matters NOW is that
-                // a previously refunded reference cannot resurrect: if the
-                // refund tombstone exists, keep it (verify re-checks it).
                 const refunded = reference ? await isRefunded(reference) : false;
                 logger.info('charge.success processed', {
                     requestId,
@@ -189,8 +183,18 @@ export default async function handler(req, res) {
                     await markRefunded(reference);
                     await revokeByReference(reference);
                     const bridge = await persistBridgeRevoke(reference);
+                    if (Boolean(process.env.CONVEX_BRIDGE_URL?.trim()) && !bridge?.bridged) {
+                        logger.error('Bridge revoke failed — returning 502 for Paystack retry', {
+                            requestId,
+                            reference,
+                            bridge,
+                        });
+                        return res
+                            .status(502)
+                            .json({ received: false, error: 'Durable revoke bridge unavailable' });
+                    }
                     if (!bridge?.bridged) {
-                        logger.warn('Bridge revoke failed (tombstone kept locally)', {
+                        logger.warn('Bridge revoke skipped (no Convex bridge configured)', {
                             reference,
                             bridge,
                         });

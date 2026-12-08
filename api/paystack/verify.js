@@ -10,14 +10,14 @@ import {
     persistBridge,
     getExpectedKobo,
     getExpectedCurrency,
-} from '../lib/license-store.js';
+} from '../_lib/license-store.js';
 import {
     applySecurityHeaders,
     applyCors,
     getClientIp,
     setRateLimitHeaders,
-} from '../lib/http-security.js';
-import { logger } from '../lib/logger.js';
+} from '../_lib/http-security.js';
+import { logger } from '../_lib/logger.js';
 
 const PAYSTACK_API = 'https://api.paystack.co/transaction/verify/';
 const ALLOWED_TIP_KOBO = new Set([1000, 2000, 5000, 10000, 20000]); // R10, R20, R50, R100, R200
@@ -147,11 +147,29 @@ export default async function handler(req, res) {
 
         // Mirror into the Convex durable ledger BEFORE answering the buyer, so
         // the licence exists server-side even if this instance evaporates a
-        // millisecond later. A bridge failure is logged, never surfaced to the
-        // buyer (the locally minted key remains valid).
-        const bridge = await persistBridge(reference, amount);
-        if (!bridge.bridged) {
-            logger.warn('Bridge persist failed (licence kept locally)', { reference, bridge });
+        // millisecond later. Retry once on transient failure; if CONVEX_BRIDGE_URL
+        // is configured and durable persistence still fails, fail closed (502)
+        // so the buyer is never handed a key Convex immediately rejects.
+        let bridge = await persistBridge(reference, amount);
+        const bridgeConfigured = Boolean(process.env.CONVEX_BRIDGE_URL?.trim());
+        if (!bridge?.bridged && bridgeConfigured) {
+            bridge = await persistBridge(reference, amount);
+        }
+        if (!bridge?.bridged) {
+            if (bridgeConfigured) {
+                logger.error('Bridge persist failed after retry', { reference, bridge });
+                return res.status(502).json({
+                    ok: false,
+                    reference,
+                    reason:
+                        'Could not finalize licence sync. Your payment succeeded — retry or contact support with reference: ' +
+                        reference,
+                });
+            }
+            logger.warn('Bridge persist skipped/failed (no Convex bridge configured)', {
+                reference,
+                bridge,
+            });
         }
 
         return res.status(200).json({ ok: true, key: minted.key, created: minted.created });

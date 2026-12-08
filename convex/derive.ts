@@ -7,7 +7,7 @@
  * the licence store self-healing — either side can re-derive the key after a
  * cold start, so a lost cache row never orphans a paying customer.
  *
- * Keep byte-for-byte identical semantics with api/lib/derive.mjs.
+ * Keep byte-for-byte identical semantics with api/_lib/derive.mjs.
  */
 
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 chars, no 0/O/1/I
@@ -21,7 +21,13 @@ function te(s: string): Uint8Array<ArrayBuffer> {
 }
 
 export async function deriveLicenceKey(reference: string, secret: string): Promise<string> {
-    const key = await crypto.subtle.importKey('raw', te(secret), { name: 'HMAC', hash: 'SHA-512' }, false, ['sign']);
+    const key = await crypto.subtle.importKey(
+        'raw',
+        te(secret),
+        { name: 'HMAC', hash: 'SHA-512' },
+        false,
+        ['sign']
+    );
     const sig = await crypto.subtle.sign('HMAC', key, te('sk-licence:' + reference));
     const bytes = new Uint8Array(sig).slice(0, 16);
     let raw = '';

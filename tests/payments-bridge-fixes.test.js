@@ -42,7 +42,7 @@ describe('Wave 2 payment & bridge regression gates', () => {
         delete process.env.KV_REST_API_URL;
         delete process.env.KV_REST_API_TOKEN;
         vi.resetModules();
-        const store = await import('../api/lib/license-store.js');
+        const store = await import('../api/_lib/license-store.js');
         await store.markRefunded('ref_mem_refund_1');
         expect(await store.isRefunded('ref_mem_refund_1')).toBe(true);
         const minted = await store.mintLicence('ref_mem_refund_1', 'a@b.com', 1800);

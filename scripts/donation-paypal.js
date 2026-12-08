@@ -30,7 +30,12 @@
     function validPaypalUrl(value) {
         try {
             const url = new URL(value, window.location.origin);
-            return url.protocol === 'https:' && /(^|\.)paypal\.com$/i.test(url.hostname);
+            return (
+                url.protocol === 'https:' &&
+                url.username === '' &&
+                url.password === '' &&
+                /(^|\.)paypal\.com$/i.test(url.hostname)
+            );
         } catch (_) {
             return false;
         }
@@ -61,6 +66,10 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'same-origin',
+                signal:
+                    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                        ? AbortSignal.timeout(15_000)
+                        : undefined,
                 body: JSON.stringify({ amount_usd: amount, reference_id: reference }),
             });
             if (response.status === 503) throw new Error('not_configured');
@@ -99,34 +108,51 @@
     if (!outcome) return;
 
     const status = document.getElementById('paypalDonationStatus');
+    function scrubPaypalParams() {
+        try {
+            if (window.history && typeof window.history.replaceState === 'function') {
+                window.history.replaceState(
+                    {},
+                    document.title,
+                    window.location.pathname || '/donate.html'
+                );
+            }
+        } catch (_) {
+            // Ignore history restrictions in embedded/sandboxed frames
+        }
+    }
     if (outcome === 'cancel') {
         if (status)
             status.textContent =
                 'PayPal donation cancelled. Nothing was charged — thank you for looking anyway!';
         // Clean the URL so a refresh does not re-report the old outcome.
-        window.history.replaceState({}, document.title, '/donate.html');
+        scrubPaypalParams();
         return;
     }
     if (outcome !== 'success') return;
 
     const orderID = (params.get('token') || '').trim();
-    if (!orderID || !/^[A-Z0-9]{10,30}$/i.test(orderID)) {
+    if (!orderID || !/^[A-Z0-9]{10,32}$/i.test(orderID)) {
         if (status)
             status.textContent =
                 'Returned from PayPal but no order token was found. If you were charged, contact support with your PayPal receipt.';
-        window.history.replaceState({}, document.title, '/donate.html');
+        scrubPaypalParams();
         return;
     }
 
     const finish = function (message) {
         if (status) status.textContent = message;
-        window.history.replaceState({}, document.title, '/donate.html');
+        scrubPaypalParams();
     };
 
     fetch('/api/paypal/capture-order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
+        signal:
+            typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                ? AbortSignal.timeout(15_000)
+                : undefined,
         body: JSON.stringify({ orderID: orderID }),
     })
         .then(function (response) {

@@ -203,4 +203,49 @@ describe('donation-paystack.js', () => {
             'not enabled yet'
         );
     });
+
+    it('P1-05: onClose after callback does not clobber verifying or confirmed tip status', async () => {
+        mountPaystackTipForm();
+        window.PAYSTACK_PUBLIC_KEY = VALID_PK;
+        window.PAYSTACK_VERIFY_URL = '/api/paystack/verify';
+
+        let capturedConfig = null;
+        window.PaystackPop = {
+            setup(cfg) {
+                capturedConfig = cfg;
+                return { openIframe: vi.fn() };
+            },
+        };
+        let resolveVerify;
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(
+                () =>
+                    new Promise((res) => {
+                        resolveVerify = res;
+                    })
+            )
+        );
+
+        window.ShapeKeeperConfigurePaystackTip();
+        document.getElementById('paystackDonationEmail').value = 'tipper@example.com';
+        document
+            .getElementById('paystackDonationForm')
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+        capturedConfig.callback({ reference: capturedConfig.ref });
+        // Paystack modal closes immediately after callback while verify is still in flight
+        capturedConfig.onClose();
+
+        const status = document.getElementById('paystackDonationStatus');
+        expect(status.textContent).toBe('Verifying tip…');
+
+        resolveVerify({
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, tip: true, amountKobo: 5000, unlocked: false }),
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        expect(status.textContent).toContain('Tip received (R50)');
+    });
 });

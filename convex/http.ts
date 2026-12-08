@@ -20,13 +20,15 @@ const TIP_REF_PREFIX = /^SKTIP-/i;
  */
 
 // Convex runs actions on Node; read env via globalThis so no @types/node is needed.
-const env = (globalThis as any).process?.env ?? {};
+function getEnv() {
+    return (globalThis as any).process?.env ?? {};
+}
 const SECRET = () => {
-    const raw = typeof env.PAYSTACK_SECRET_KEY === 'string' ? env.PAYSTACK_SECRET_KEY.trim() : '';
+    const raw = typeof getEnv().PAYSTACK_SECRET_KEY === 'string' ? getEnv().PAYSTACK_SECRET_KEY.trim() : '';
     return raw && !/^\[?SENSITIVE\]?$/i.test(raw) ? raw : '';
 };
 const EXPECTED_KOBO = (): number | null => {
-    const raw = env.PAYSTACK_AMOUNT_KOBO;
+    const raw = getEnv().PAYSTACK_AMOUNT_KOBO;
     if (raw === undefined || raw === null || String(raw).trim() === '') return 1800;
     const parsed = Number(raw);
     return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
@@ -89,7 +91,7 @@ async function consumePublicRateLimits(
 }
 // Amount alone is not enough: 1800 kobo and 1800 subunits of a cheaper currency
 // are very different prices. Both server paths must check the currency too.
-const EXPECTED_CURRENCY = () => String(env.PAYSTACK_CURRENCY || 'ZAR').toUpperCase();
+const EXPECTED_CURRENCY = () => String(getEnv().PAYSTACK_CURRENCY || 'ZAR').toUpperCase();
 const PAYSTACK_API = 'https://api.paystack.co/transaction/verify/';
 
 function allowedOrigin(request: Request): string | null {
@@ -130,7 +132,6 @@ async function sha256Hex(text: string): Promise<string> {
         .join('');
 }
 
-const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
 const LICENSE_KEY_SHAPE = /^SK-[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/;
 
 /** Mint once per Paystack reference; safe to call from both verify and webhook. */
@@ -205,13 +206,9 @@ export async function validateLicenseHandler(ctx: any, request: Request): Promis
         return json({ valid: false, reason: 'Enter the key from your receipt' }, 400, origin);
     }
 
-    const limited = await consumePublicRateLimits(
-        ctx,
-        'httpValidateLicense',
-        key,
-        origin,
-        { valid: false }
-    );
+    const limited = await consumePublicRateLimits(ctx, 'httpValidateLicense', key, origin, {
+        valid: false,
+    });
     if (limited) return limited;
 
     const result = await ctx.runQuery(internal.licences.getByHash, {
@@ -250,13 +247,9 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
         return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
     }
 
-    const limited = await consumePublicRateLimits(
-        ctx,
-        'httpVerifyPayment',
-        reference,
-        origin,
-        { ok: false }
-    );
+    const limited = await consumePublicRateLimits(ctx, 'httpVerifyPayment', reference, origin, {
+        ok: false,
+    });
     if (limited) return limited;
 
     const expectedKobo = EXPECTED_KOBO();
@@ -392,8 +385,7 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
         (event.event === 'charge.refunded' || event.event === 'refund.processed') &&
         !TIP_REF_PREFIX.test(reference)
     ) {
-        // Tombstone first: a refund can arrive before the licence exists.
-        await ctx.runMutation(internal.licences.markRefunded, { reference });
+        // Atomic tombstone + licence revocation inside one Convex mutation.
         await ctx.runMutation(internal.licences.revokeByReference, { reference });
     }
 
@@ -407,18 +399,54 @@ const paystackWebhook = httpAction(paystackWebhookHandler);
 /* -------------------------------------------------------------------------- */
 /* POST /csp-report — CSP violation reporting endpoint                       */
 /* -------------------------------------------------------------------------- */
-export async function cspReportHandler(_ctx: any, request: Request): Promise<Response> {
+export async function cspReportHandler(ctx: any, request: Request): Promise<Response> {
     if (request.method !== 'POST') {
         return new Response('Method Not Allowed', { status: 405 });
+    }
+    const contentLength = Number(request.headers.get('content-length') ?? '0');
+    if (Number.isFinite(contentLength) && contentLength > MAX_CSP_REPORT_BYTES) {
+        return new Response(null, { status: 204 });
+    }
+    if (ctx && typeof ctx.runMutation === 'function') {
+        const rl = (await ctx.runMutation(internal.licences.consumeHttpRateLimit, {
+            action: 'httpCspReportGlobal',
+            key: 'global',
+        })) as { allowed: boolean } | null;
+        if (rl && !rl.allowed) {
+            return new Response(null, { status: 429 });
+        }
     }
     try {
         const raw = await request.text();
         if (raw.length > MAX_CSP_REPORT_BYTES) {
             return new Response(null, { status: 204 });
         }
-        const report = JSON.parse(raw);
-        // Log CSP violation to console (visible in Convex dashboard logs)
-        console.log('[CSP Violation]', JSON.stringify(report, null, 2));
+        const parsed = JSON.parse(raw);
+        const body =
+            parsed?.['csp-report'] && typeof parsed['csp-report'] === 'object'
+                ? parsed['csp-report']
+                : parsed;
+        const safeSummary = {
+            documentUri:
+                typeof body?.['document-uri'] === 'string'
+                    ? body['document-uri'].slice(0, 200)
+                    : undefined,
+            violatedDirective:
+                typeof body?.['violated-directive'] === 'string'
+                    ? body['violated-directive'].slice(0, 120)
+                    : undefined,
+            effectiveDirective:
+                typeof body?.['effective-directive'] === 'string'
+                    ? body['effective-directive'].slice(0, 120)
+                    : undefined,
+            blockedUri:
+                typeof body?.['blocked-uri'] === 'string'
+                    ? body['blocked-uri'].slice(0, 200)
+                    : undefined,
+            disposition:
+                typeof body?.disposition === 'string' ? body.disposition.slice(0, 32) : undefined,
+        };
+        console.log('[CSP Violation]', JSON.stringify(safeSummary));
     } catch (e) {
         console.error('[CSP Report Parse Error]', e);
     }
@@ -439,18 +467,26 @@ const cspReport = httpAction(cspReportHandler);
 const BRIDGE_TOKEN_HEADER = 'x-bridge-token';
 
 async function bridgeTokenValid(request: Request): Promise<boolean> {
-    const expected = env.BRIDGE_TOKEN ?? '';
-    const provided = request.headers.get(BRIDGE_TOKEN_HEADER) ?? '';
-    if (typeof expected !== 'string' || expected.length < 32) return false;
-    return timingSafeHexEqual(provided, expected);
+    const rawExpected = getEnv().BRIDGE_TOKEN;
+    const expected = typeof rawExpected === 'string' ? rawExpected.trim() : '';
+    const rawProvided = request.headers.get(BRIDGE_TOKEN_HEADER);
+    const provided = typeof rawProvided === 'string' ? rawProvided.trim() : '';
+    if (expected.length < 32 || !provided || provided.length > 256) return false;
+    const [providedHash, expectedHash] = await Promise.all([
+        sha256Hex(provided),
+        sha256Hex(expected),
+    ]);
+    return timingSafeHexEqual(providedHash, expectedHash);
 }
 
 export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Promise<Response> {
     const rawOrigin = request.headers.get('origin');
     const origin = rawOrigin ? allowedOrigin(request) : null;
     if (rawOrigin && !origin) return json({ ok: false, reason: 'Origin not allowed' }, 403, null);
-    if (request.method !== 'POST') return json({ ok: false, reason: 'Method not allowed' }, 405, origin);
-    if (!(await bridgeTokenValid(request))) return json({ ok: false, reason: 'Invalid bridge token' }, 401, origin);
+    if (request.method !== 'POST')
+        return json({ ok: false, reason: 'Method not allowed' }, 405, origin);
+    if (!(await bridgeTokenValid(request)))
+        return json({ ok: false, reason: 'Invalid bridge token' }, 401, origin);
 
     try {
         let reference = '';
@@ -483,7 +519,7 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
         const r = (await ctx.runMutation(internal.licences.issue, {
             keyHash,
             reference,
-            amountKobo: amountKobo ?? 1800,
+            amountKobo: amountKobo ?? EXPECTED_KOBO() ?? 1800,
         })) as { refunded?: boolean; created?: boolean; status?: string } | null;
 
         if (r?.refunded) return json({ ok: false, reason: 'Reference was refunded' }, 402, origin);
@@ -499,14 +535,17 @@ export async function bridgeRevokeLicenceHandler(ctx: any, request: Request): Pr
     const rawOrigin = request.headers.get('origin');
     const origin = rawOrigin ? allowedOrigin(request) : null;
     if (rawOrigin && !origin) return json({ ok: false, reason: 'Origin not allowed' }, 403, null);
-    if (request.method !== 'POST') return json({ ok: false, reason: 'Method not allowed' }, 405, origin);
-    if (!(await bridgeTokenValid(request))) return json({ ok: false, reason: 'Invalid bridge token' }, 401, origin);
+    if (request.method !== 'POST')
+        return json({ ok: false, reason: 'Method not allowed' }, 405, origin);
+    if (!(await bridgeTokenValid(request)))
+        return json({ ok: false, reason: 'Invalid bridge token' }, 401, origin);
 
     try {
         let reference = '';
         try {
             const raw = await request.text();
-            if (raw.length > MAX_VERIFY_BODY_BYTES) return json({ ok: false, reason: 'Request too large' }, 413, origin);
+            if (raw.length > MAX_VERIFY_BODY_BYTES)
+                return json({ ok: false, reason: 'Request too large' }, 413, origin);
             const body = JSON.parse(raw);
             reference = typeof body.reference === 'string' ? body.reference.trim() : '';
         } catch {
@@ -519,9 +558,7 @@ export async function bridgeRevokeLicenceHandler(ctx: any, request: Request): Pr
             return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
         }
 
-        // Tombstone first (webhook parity): an out-of-order late charge.success
-        // must never resurrect a refunded payment.
-        await ctx.runMutation(internal.licences.markRefunded, { reference });
+        // Atomic tombstone + licence revocation inside one Convex mutation.
         await ctx.runMutation(internal.licences.revokeByReference, { reference });
         return json({ ok: true, revoked: true }, 200, origin);
     } catch (e: any) {
@@ -533,11 +570,21 @@ const bridgeRevokeLicence = httpAction(bridgeRevokeLicenceHandler);
 
 const http = httpRouter();
 http.route({ path: '/license/validate', method: 'POST', handler: validateLicense });
-http.route({ path: '/license/validate', method: 'OPTIONS', handler: httpAction(async (_ctx, req) =>
-    new Response(null, { status: 204, headers: cors(allowedOrigin(req)) })) });
+http.route({
+    path: '/license/validate',
+    method: 'OPTIONS',
+    handler: httpAction(
+        async (_ctx, req) => new Response(null, { status: 204, headers: cors(allowedOrigin(req)) })
+    ),
+});
 http.route({ path: '/paystack/verify', method: 'POST', handler: verifyPayment });
-http.route({ path: '/paystack/verify', method: 'OPTIONS', handler: httpAction(async (_ctx, req) =>
-    new Response(null, { status: 204, headers: cors(allowedOrigin(req)) })) });
+http.route({
+    path: '/paystack/verify',
+    method: 'OPTIONS',
+    handler: httpAction(
+        async (_ctx, req) => new Response(null, { status: 204, headers: cors(allowedOrigin(req)) })
+    ),
+});
 http.route({ path: '/paystack/webhook', method: 'POST', handler: paystackWebhook });
 http.route({ path: '/bridge/record-licence', method: 'POST', handler: bridgeRecordLicence });
 http.route({ path: '/bridge/revoke-licence', method: 'POST', handler: bridgeRevokeLicence });

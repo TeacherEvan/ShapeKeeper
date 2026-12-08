@@ -9,14 +9,21 @@ const currentLevel = LOG_LEVELS[process.env.LOG_LEVEL?.toUpperCase()] ?? LOG_LEV
 const SENSITIVE_KEY_RE = /secret|token|password|authorization|key$|email/i;
 const PRESERVED_KEYS = new Set(['keyHash', 'hasSignature', 'alertType']);
 
-function redactMeta(meta) {
+function redactMeta(meta, seen = new WeakSet()) {
     if (!meta || typeof meta !== 'object') return {};
+    if (seen.has(meta)) return '[Circular]';
+    seen.add(meta);
+    if (Array.isArray(meta)) {
+        return meta.map((item) =>
+            item && typeof item === 'object' ? redactMeta(item, seen) : item
+        );
+    }
     const out = {};
     for (const [k, v] of Object.entries(meta)) {
         if (!PRESERVED_KEYS.has(k) && SENSITIVE_KEY_RE.test(k)) {
             out[k] = '[REDACTED]';
-        } else if (v && typeof v === 'object' && !Array.isArray(v)) {
-            out[k] = redactMeta(v);
+        } else if (v && typeof v === 'object') {
+            out[k] = redactMeta(v, seen);
         } else {
             out[k] = v;
         }

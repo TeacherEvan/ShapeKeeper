@@ -10,7 +10,7 @@
 // auto-void after ~3 days, so the return URL carries PayPal's ?token=
 // (order id) and donate.html captures it via /api/paypal/capture-order.
 
-import { checkRateLimit } from '../lib/license-store.js';
+import { checkRateLimit } from '../_lib/license-store.js';
 import {
     applySecurityHeaders,
     applyCors,
@@ -18,8 +18,8 @@ import {
     setRateLimitHeaders,
     resolvePaypalApiBase,
     resolveSiteOrigin,
-} from '../lib/http-security.js';
-import { logger } from '../lib/logger.js';
+} from '../_lib/http-security.js';
+import { logger } from '../_lib/logger.js';
 
 // Tip sizes the donate page offers, hard-pinned server-side. A blocked
 // client value can never mint an arbitrary-amount order.

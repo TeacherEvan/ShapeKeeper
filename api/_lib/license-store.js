@@ -121,7 +121,9 @@ export async function mintLicence(reference, _email, amountKobo) {
     const isRefunded = await kvGet(`${REFUNDED_PREFIX}${reference}`);
     if (isRefunded) return { key: '', created: false, status: 'refunded' };
 
-    const secret = process.env.PAYSTACK_SECRET_KEY ?? '';
+    const rawSecret = process.env.PAYSTACK_SECRET_KEY ?? '';
+    const trimmedSecret = rawSecret.trim();
+    const secret = /^\[?SENSITIVE\]?$/i.test(trimmedSecret) ? '' : trimmedSecret;
     const existingRef = await kvGet(`${REF_PREFIX}${reference}`);
     if (existingRef) {
         const existing = await kvGet(`${KEY_PREFIX}${existingRef}`);
@@ -142,7 +144,7 @@ export async function mintLicence(reference, _email, amountKobo) {
             'PAYSTACK_SECRET_KEY is required in production for deterministic licence derivation'
         );
     } else {
-        newKey = (await import('./crypto.js')).makeKey();
+        newKey = makeKey();
     }
     const kHash = await keyHash(newKey);
     const licence = {
@@ -288,7 +290,9 @@ export function checkRateLimit(ip, max = RATE_MAX, windowMs = RATE_WINDOW_MS, bu
     const now = Date.now();
     if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
         for (const [k, v] of rateLimitMap) {
-            if (now - v.windowStart > windowMs) rateLimitMap.delete(k);
+            const entryExpiry =
+                typeof v.expiresAt === 'number' ? v.expiresAt : v.windowStart + windowMs;
+            if (now > entryExpiry) rateLimitMap.delete(k);
         }
         if (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
             const oldest = rateLimitMap.keys().next().value;
@@ -296,14 +300,17 @@ export function checkRateLimit(ip, max = RATE_MAX, windowMs = RATE_WINDOW_MS, bu
         }
     }
     const key = `${RATE_PREFIX}${bucket}:${ip}`;
-    const entry = rateLimitMap.get(key) || { count: 0, windowStart: now };
+    const existing = rateLimitMap.get(key);
+    const entry = existing || { count: 0, windowStart: now, expiresAt: now + windowMs };
 
     if (now - entry.windowStart > windowMs) {
         entry.count = 0;
         entry.windowStart = now;
+        entry.expiresAt = now + windowMs;
     }
 
     entry.count++;
+    if (existing) rateLimitMap.delete(key);
     rateLimitMap.set(key, entry);
 
     return {

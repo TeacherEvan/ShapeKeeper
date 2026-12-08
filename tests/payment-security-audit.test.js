@@ -107,7 +107,7 @@ describe('Payment security audit regressions', () => {
         delete process.env.KV_REST_API_TOKEN;
         process.env.PAYSTACK_SECRET_KEY = 'sk_test_hash_only_secret';
         vi.resetModules();
-        const store = await import('../api/lib/license-store.js');
+        const store = await import('../api/_lib/license-store.js');
 
         const first = await store.mintLicence('ref_hash_only_1', 'buyer@example.com', 1800);
         expect(first.created).toBe(true);
@@ -126,7 +126,7 @@ describe('Payment security audit regressions', () => {
         process.env.CONVEX_BRIDGE_URL = 'http://evil.example.com';
         process.env.CONVEX_BRIDGE_TOKEN = 't'.repeat(40);
         vi.resetModules();
-        const store = await import('../api/lib/license-store.js');
+        const store = await import('../api/_lib/license-store.js');
         const badUrl = await store.persistBridge('ref_bridge_1', 1800);
         expect(badUrl.bridged).toBe(false);
         expect(badUrl.reason).toBe('invalid bridge url');
@@ -206,10 +206,7 @@ describe('Payment security audit regressions', () => {
         });
         const res = await pwh(ctx, req);
         expect(res.status).toBe(200);
-        expect(mutations).toEqual([
-            { reference: 'ref_refund_proc_1' },
-            { reference: 'ref_refund_proc_1' },
-        ]);
+        expect(mutations).toEqual([{ reference: 'ref_refund_proc_1' }]);
     });
 
     it('Vercel api/paystack/webhook handles refund.processed and uppercase 128-hex signatures', async () => {
@@ -222,13 +219,13 @@ describe('Payment security audit regressions', () => {
         const sig = (await hmac512Hex(secret, raw)).toUpperCase();
 
         vi.resetModules();
-        vi.doMock('../api/lib/license-store.js', () => ({
+        vi.doMock('../api/_lib/license-store.js', () => ({
             markRefunded: vi.fn(async () => true),
             revokeByReference: vi.fn(async () => true),
             isRefunded: vi.fn(async () => false),
             persistBridgeRevoke: vi.fn(async () => ({ bridged: true })),
         }));
-        const store = await import('../api/lib/license-store.js');
+        const store = await import('../api/_lib/license-store.js');
         const { default: webhook } = await import('../api/paystack/webhook.js');
         const res = createRes();
         await webhook(mockWebhookReq(raw, { 'x-paystack-signature': sig }), res);
@@ -251,7 +248,7 @@ describe('Payment security audit regressions', () => {
         expect(tipRes.statusCode).toBe(200);
         expect(store.markRefunded).toHaveBeenCalledTimes(1);
         expect(store.persistBridgeRevoke).toHaveBeenCalledTimes(1);
-        vi.doUnmock('../api/lib/license-store.js');
+        vi.doUnmock('../api/_lib/license-store.js');
     });
 
     it('rejects [SENSITIVE] placeholder PAYSTACK_SECRET_KEY across Vercel and Convex handlers', async () => {
@@ -450,7 +447,7 @@ describe('Payment security audit regressions', () => {
     });
 
     it('deriveLicenceKey stays identical across Vercel and Convex modules', async () => {
-        const { deriveLicenceKey: vercelDerive } = await import('../api/lib/derive.mjs');
+        const { deriveLicenceKey: vercelDerive } = await import('../api/_lib/derive.mjs');
         const secret = 'sk_test_parity_check';
         const ref = 'SK-TestRef_12345';
         expect(await vercelDerive(ref, secret)).toBe(await deriveLicenceKey(ref, secret));
@@ -565,5 +562,161 @@ describe('Payment security audit regressions', () => {
             if (prevCurrency === undefined) delete process.env.PAYSTACK_CURRENCY;
             else process.env.PAYSTACK_CURRENCY = prevCurrency;
         }
+    });
+
+    it('P0-01: Vercel webhook returns 502 on bridge revoke failure and verify returns 502 if bridge fails after retry', async () => {
+        const prevSecret = process.env.PAYSTACK_SECRET_KEY;
+        const prevBridgeUrl = process.env.CONVEX_BRIDGE_URL;
+        const prevBridgeToken = process.env.CONVEX_BRIDGE_TOKEN;
+        const prevAmount = process.env.PAYSTACK_AMOUNT_KOBO;
+        const prevCurrency = process.env.PAYSTACK_CURRENCY;
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + 'c'.repeat(40);
+        process.env.CONVEX_BRIDGE_URL = 'https://example.convex.site';
+        process.env.CONVEX_BRIDGE_TOKEN = 'b'.repeat(32);
+        process.env.PAYSTACK_AMOUNT_KOBO = '1800';
+        process.env.PAYSTACK_CURRENCY = 'ZAR';
+        try {
+            const { default: webhookHandler } = await import('../api/paystack/webhook.js');
+            const { default: verifyHandler } = await import('../api/paystack/verify.js');
+
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async (url) => {
+                    if (String(url).includes('api.paystack.co')) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            json: async () => ({
+                                data: { status: 'success', amount: 1800, currency: 'ZAR' },
+                            }),
+                        };
+                    }
+                    // Bridge fails with 500
+                    return { ok: false, status: 500, json: async () => ({ ok: false }) };
+                })
+            );
+
+            // 1. Webhook refund with failing bridge must return 502 so Paystack retries
+            const refundRaw = JSON.stringify({
+                event: 'charge.refunded',
+                data: { reference: 'SK-bridge_fail_refund_1' },
+            });
+            const sig = await hmac512Hex(process.env.PAYSTACK_SECRET_KEY, refundRaw);
+            const wRes = createRes();
+            await webhookHandler(mockWebhookReq(refundRaw, { 'x-paystack-signature': sig }), wRes);
+            expect(wRes.statusCode).toBe(502);
+
+            // 2. Verify with failing bridge must return 502 and preserve buyer's reference
+            const vRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.77',
+                    },
+                    body: { reference: 'SK-bridge_fail_verify_1' },
+                },
+                vRes
+            );
+            expect(vRes.statusCode).toBe(502);
+            expect(vRes.body.ok).toBe(false);
+            expect(vRes.body.reference).toBe('SK-bridge_fail_verify_1');
+        } finally {
+            vi.unstubAllGlobals();
+            if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+            else process.env.PAYSTACK_SECRET_KEY = prevSecret;
+            if (prevBridgeUrl === undefined) delete process.env.CONVEX_BRIDGE_URL;
+            else process.env.CONVEX_BRIDGE_URL = prevBridgeUrl;
+            if (prevBridgeToken === undefined) delete process.env.CONVEX_BRIDGE_TOKEN;
+            else process.env.CONVEX_BRIDGE_TOKEN = prevBridgeToken;
+            if (prevAmount === undefined) delete process.env.PAYSTACK_AMOUNT_KOBO;
+            else process.env.PAYSTACK_AMOUNT_KOBO = prevAmount;
+            if (prevCurrency === undefined) delete process.env.PAYSTACK_CURRENCY;
+            else process.env.PAYSTACK_CURRENCY = prevCurrency;
+        }
+    });
+
+    it('P0-02: license-store trims PAYSTACK_SECRET_KEY to match Convex deriveLicenceKey and http.ts trims BRIDGE_TOKEN', async () => {
+        const prevSecret = process.env.PAYSTACK_SECRET_KEY;
+        const prevBridge = process.env.BRIDGE_TOKEN;
+        const cleanSecret = 'sk_test_trimmed_parity_0000000000000000';
+        process.env.PAYSTACK_SECRET_KEY = `  ${cleanSecret}\n`;
+        process.env.BRIDGE_TOKEN = `  ${'z'.repeat(32)}\n`;
+        try {
+            const { mintLicence } = await import('../api/_lib/license-store.js');
+            const minted = await mintLicence('SK-trim_parity_ref_1', undefined, 1800);
+            expect(minted.key).toBe(await deriveLicenceKey('SK-trim_parity_ref_1', cleanSecret));
+
+            const { bridgeRevokeLicenceHandler } = await import('../convex/http.ts');
+            const okRes = await bridgeRevokeLicenceHandler(
+                { runMutation: vi.fn(async () => ({ revoked: true })) },
+                new Request('https://example.convex.site/bridge/revoke-licence', {
+                    method: 'POST',
+                    headers: {
+                        'x-bridge-token': 'z'.repeat(32),
+                        'content-type': 'application/json',
+                    },
+                    body: JSON.stringify({ reference: 'SK-trim_parity_ref_1' }),
+                })
+            );
+            expect(okRes.status).toBe(200);
+
+            // Oversized x-bridge-token (>256 chars) is rejected immediately
+            const dosRes = await bridgeRevokeLicenceHandler(
+                { runMutation: vi.fn() },
+                new Request('https://example.convex.site/bridge/revoke-licence', {
+                    method: 'POST',
+                    headers: {
+                        'x-bridge-token': 'z'.repeat(512),
+                        'content-type': 'application/json',
+                    },
+                    body: JSON.stringify({ reference: 'SK-trim_parity_ref_1' }),
+                })
+            );
+            expect(dosRes.status).toBe(401);
+        } finally {
+            if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+            else process.env.PAYSTACK_SECRET_KEY = prevSecret;
+            if (prevBridge === undefined) delete process.env.BRIDGE_TOKEN;
+            else process.env.BRIDGE_TOKEN = prevBridge;
+        }
+    });
+
+    it('P0-03: convex/licences revokeByReference atomically writes tombstone and getByHash rejects refunded active rows', async () => {
+        const { revokeByReferenceHandler, getByHashHandler } =
+            await import('../convex/licences.ts');
+        const licences = [
+            { _id: 'lic1', keyHash: 'hash_1', reference: 'SK-atomic_ref_1', status: 'active' },
+        ];
+        const refunds = [];
+        const db = {
+            query: (table) => ({
+                withIndex: (_idx, build) => {
+                    const f = {};
+                    build({ eq: (k, v) => (f[k] = v) });
+                    const rows = table === 'paystackLicences' ? licences : refunds;
+                    return {
+                        first: async () =>
+                            rows.find((r) => Object.entries(f).every(([k, v]) => r[k] === v)) ??
+                            null,
+                    };
+                },
+            }),
+            insert: async (table, doc) => {
+                if (table === 'paystackRefunds') refunds.push({ _id: 'ref1', ...doc });
+            },
+            patch: async (id, patch) => {
+                const row = licences.find((r) => r._id === id);
+                if (row) Object.assign(row, patch);
+            },
+        };
+        await revokeByReferenceHandler({ db }, { reference: 'SK-atomic_ref_1' });
+        expect(refunds).toHaveLength(1);
+        expect(licences[0].status).toBe('revoked');
+
+        // Even if a stale row remained active, getByHash must reject if tombstone exists
+        licences[0].status = 'active';
+        expect(await getByHashHandler({ db }, { keyHash: 'hash_1' })).toEqual({ valid: false });
     });
 });

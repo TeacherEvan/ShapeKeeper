@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Readable } from 'node:stream';
 
-vi.mock('../api/lib/license-store.js', () => ({
+vi.mock('../api/_lib/license-store.js', () => ({
     markRefunded: vi.fn(async () => true),
     revokeByReference: vi.fn(async () => true),
     revokeLicence: vi.fn(async () => true),
@@ -21,7 +21,7 @@ vi.mock('../api/lib/license-store.js', () => ({
     persistBridgeRevoke: vi.fn(async () => ({ bridged: false })),
 }));
 
-vi.mock('../api/lib/logger.js', () => ({
+vi.mock('../api/_lib/logger.js', () => ({
     logger: {
         debug: vi.fn(),
         info: vi.fn(),
@@ -175,7 +175,7 @@ describe('Paystack webhook signature (api/paystack/webhook.js)', () => {
     });
 
     it('marks refund tombstone AND revokes the licence on charge.refunded', async () => {
-        const store = await import('../api/lib/license-store.js');
+        const store = await import('../api/_lib/license-store.js');
         const body = JSON.stringify({
             event: 'charge.refunded',
             data: { reference: 'ref_abc123', amount: 1800, currency: 'ZAR' },
@@ -194,7 +194,7 @@ describe('Paystack webhook signature (api/paystack/webhook.js)', () => {
     });
 
     it('does not mint or mutate state on charge.success (verify endpoint owns minting)', async () => {
-        const store = await import('../api/lib/license-store.js');
+        const store = await import('../api/_lib/license-store.js');
         const sig = await hmac512Hex(chargeSuccessBody);
         const res = await callHandler(chargeSuccessBody, sig);
         expect(res.statusCode).toBe(200);
@@ -203,7 +203,7 @@ describe('Paystack webhook signature (api/paystack/webhook.js)', () => {
     });
 
     it('acknowledges unhandled event types with 200 but alerts', async () => {
-        const loggerMod = await import('../api/lib/logger.js');
+        const loggerMod = await import('../api/_lib/logger.js');
         const body = JSON.stringify({
             event: 'subscription.create',
             data: { reference: 'ref_abc123' },

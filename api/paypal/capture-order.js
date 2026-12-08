@@ -3,15 +3,15 @@
 // Body: { orderID: string }
 // Returns: { id: string, status: string, captureId: string, amount: { value, currency_code } }
 
-import { checkRateLimit } from '../lib/license-store.js';
+import { checkRateLimit } from '../_lib/license-store.js';
 import {
     applySecurityHeaders,
     applyCors,
     getClientIp,
     setRateLimitHeaders,
     resolvePaypalApiBase,
-} from '../lib/http-security.js';
-import { logger } from '../lib/logger.js';
+} from '../_lib/http-security.js';
+import { logger } from '../_lib/logger.js';
 
 async function getAccessToken(apiBase) {
     const clientId = process.env.PAYPAL_CLIENT_ID;

@@ -27,8 +27,8 @@ import {
     checkRateLimit,
     paymentMatchesOrder,
     LICENSE_KEY_SHAPE,
-} from '../api/lib/license-store.js';
-import { keyHash as keyHashOf } from '../api/lib/crypto.js';
+} from '../api/_lib/license-store.js';
+import { keyHash as keyHashOf } from '../api/_lib/crypto.js';
 
 describe('license-store', () => {
     beforeEach(() => {
@@ -112,7 +112,7 @@ describe('license-store', () => {
         it('returns existing licence for duplicate reference', async () => {
             const existingKey = 'SK-ABCD-EFGH-IJKL-MNOP';
             const keyHash = await (
-                await import('../api/lib/license-store.js')
+                await import('../api/_lib/license-store.js')
             ).keyHash(existingKey);
 
             kv.get
