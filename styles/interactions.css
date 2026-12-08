@@ -122,7 +122,8 @@
 .theme-toggle:focus-visible,
 .loading-action-btn:focus-visible,
 .level-btn:focus-visible,
-.control-btn:focus-visible {
+.control-btn:focus-visible,
+.menu-tertiary-btn:focus-visible {
     outline: 3px solid var(--accent-primary);
     outline-offset: 3px;
 }

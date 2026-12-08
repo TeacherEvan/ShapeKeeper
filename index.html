@@ -146,15 +146,27 @@
                                 JOIN LOBBY
                             </button>
                         </div>
-                        <button
-                            type="button"
-                            id="localPlayBtn"
-                            class="menu-tertiary-btn"
-                            data-testid="local-play-button"
-                            data-stagger
-                        >
-                            LOCAL PLAY &middot; 2P &amp; TUTORIAL
-                        </button>
+                        <div class="menu-tertiary-actions" data-stagger>
+                            <button
+                                type="button"
+                                id="localPlayBtn"
+                                class="menu-tertiary-btn"
+                                data-testid="local-play-button"
+                            >
+                                LOCAL PLAY &middot; 2P &amp; TUTORIAL
+                            </button>
+                            <a
+                                id="extraGamesBtn"
+                                class="menu-tertiary-btn menu-extra-games-btn"
+                                data-testid="extra-games-button"
+                                href="https://kiepie-quad-web.vercel.app"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label="Extra Games — Play Kiepie Quad in a new tab"
+                            >
+                                EXTRA GAMES
+                            </a>
+                        </div>
                         <button id="themeToggle" class="theme-toggle" aria-label="Switch to dark mode">
                             🌙
                         </button>

@@ -236,16 +236,29 @@
             0 0 48px rgba(var(--accent-secondary-rgb), 0.1);
     }
 
-    #mainMenuScreen .menu-tertiary-btn {
+    #mainMenuScreen .menu-tertiary-actions {
         grid-area: local;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 10px;
         align-self: start;
         justify-self: stretch;
         width: 100%;
         max-width: 430px;
         margin-top: 0;
+    }
+
+    #mainMenuScreen .menu-tertiary-btn {
+        width: 100%;
+        margin-top: 0;
         background: rgba(var(--text-ink-rgb), 0.035);
         border: 1px solid var(--border-subtle);
         box-shadow: var(--specular-top);
+    }
+
+    #mainMenuScreen .menu-extra-games-btn {
+        white-space: nowrap;
+        border-color: rgba(var(--accent-secondary-rgb), 0.45);
     }
 
     #mainMenuScreen .brand-plate-frame::before {
@@ -616,11 +629,20 @@
         font-size: 1rem;
     }
 
-    #mainMenuScreen .menu-tertiary-btn {
+    #mainMenuScreen .menu-tertiary-actions {
         margin-top: 10px;
         width: 100%;
         max-width: 22rem;
-        align-self: center;
+        margin-inline: auto;
+        gap: 8px;
+    }
+
+    #mainMenuScreen .menu-tertiary-btn {
+        margin-top: 0;
+        width: auto;
+        flex: 1 1 auto;
+        padding: 10px 12px;
+        font-size: 0.78rem;
     }
 }
 
@@ -658,8 +680,12 @@
         min-width: 180px;
     }
 
-    #mainMenuScreen .menu-tertiary-btn {
+    #mainMenuScreen .menu-tertiary-actions {
         margin-top: 8px;
+    }
+
+    #mainMenuScreen .menu-tertiary-btn {
+        margin-top: 0;
     }
 
     #mainMenuScreen .home-playground-hint {
