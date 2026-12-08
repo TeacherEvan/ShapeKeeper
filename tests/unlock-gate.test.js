@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getValidateUrl, isPaywallEnabled, validateLicenseKey } from '../src/ui/UnlockGate.js';
+import {
+    getValidateUrl,
+    isPaywallEnabled,
+    openUnlockGate,
+    validateLicenseKey,
+} from '../src/ui/UnlockGate.js';
 
 describe('UnlockGate licence validation', () => {
     const originalFetch = global.fetch;
@@ -59,5 +64,35 @@ describe('UnlockGate licence validation', () => {
         const result = await validateLicenseKey('   ');
         expect(result.valid).toBe(false);
         expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it('P1-06: persists the submitted key even if input is cleared during validation fetch', async () => {
+        document.body.innerHTML = '';
+        window.PAYWALL_ENABLED = true;
+        let resolveFetch;
+        global.fetch = vi.fn(
+            () =>
+                new Promise((res) => {
+                    resolveFetch = res;
+                })
+        );
+        const onUnlocked = vi.fn();
+        openUnlockGate({ onUnlocked });
+
+        const dialog = document.querySelector('[data-testid="unlock-gate"]');
+        const input = dialog?.querySelector('input[data-testid="unlock-gate-key"]');
+        const form = dialog?.querySelector('form');
+        expect(input).not.toBeNull();
+        expect(form).not.toBeNull();
+        input.value = '  SK-ABCD-EFGH-JKLM-NPQR  ';
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+        // User clears input while validation is in flight
+        input.value = '';
+        resolveFetch({ ok: true, json: async () => ({ valid: true }) });
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(localStorage.getItem('shapekeeper_license.v1')).toContain('SK-ABCD-EFGH-JKLM-NPQR');
+        expect(onUnlocked).toHaveBeenCalledTimes(1);
     });
 });

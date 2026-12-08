@@ -10,7 +10,7 @@
 import { exitFullscreen, requestFullscreen } from '../Fullscreen.js';
 import { bindGameControlsPanel, createGameControlsPanel } from '../GameControlsPanel.js';
 import { buildLocalGameFromConfig, getLastLocalConfig } from './localSetupEvents.js';
-import { showScreen } from '../ScreenTransition.js';
+import { showScreen, showScreenWithTransition } from '../ScreenTransition.js';
 import { showToast } from '../Toast.js';
 
 import { maybeShowDonationPrompt } from '../DonationPrompt.js';
@@ -171,7 +171,7 @@ export function bindSessionEvents(deps) {
             return;
         }
         if (getLastLocalConfig()) {
-            showScreen('gameScreen');
+            showScreenWithTransition('gameScreen');
             setActiveGame(buildLocalGameFromConfig(getLastLocalConfig()));
             return;
         }
@@ -191,7 +191,7 @@ export function bindSessionEvents(deps) {
         setActiveGame(null);
         resetStartupState();
         renderLevelsGrid(deps);
-        showScreen('levelsScreen');
+        showScreenWithTransition('levelsScreen');
     });
 
     document.getElementById('winnerLevelsBtn')?.addEventListener('click', () => {
@@ -200,7 +200,7 @@ export function bindSessionEvents(deps) {
         setActiveGame(null);
         resetStartupState();
         renderLevelsGrid(deps);
-        showScreen('levelsScreen');
+        showScreenWithTransition('levelsScreen');
     });
 
     document.getElementById('splashMainMenuBtn')?.addEventListener('click', () => {

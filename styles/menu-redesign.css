@@ -1,5 +1,5 @@
 /*
- * ShapeKeeper — Menu & Levels editorial skin (v5)
+ * ShapeKeeper — Menu & Levels editorial skin (v6)
  *
  * Loaded after the legacy menu/blueprint sheets and before cosmic-identity.css
  * so the locked brand tokens stay authoritative. This sheet contains no new
@@ -17,7 +17,15 @@
     background:
         radial-gradient(58% 46% at 50% 24%, rgba(var(--accent-primary-rgb), 0.12), transparent 70%),
         radial-gradient(42% 38% at 10% 84%, var(--nebula-2), transparent 76%),
-        radial-gradient(42% 38% at 90% 82%, var(--nebula-3), transparent 76%);
+        radial-gradient(42% 38% at 90% 82%, var(--nebula-3), transparent 76%),
+        radial-gradient(50% 40% at 50% 50%, rgba(var(--accent-secondary-rgb), 0.04), transparent 80%);
+    transition: opacity 800ms var(--easing-smooth);
+}
+
+/* Theme transition cross-fade */
+#mainMenuScreen[data-theme='dark'] .home-menu-layer::before,
+#mainMenuScreen[data-theme='light'] .home-menu-layer::before {
+    opacity: 1;
 }
 
 /* ── HOME: theme toggle pinned to viewport corner & editorial hero frame ──── */
@@ -28,6 +36,11 @@
 #mainMenuScreen .theme-toggle {
     top: max(16px, env(safe-area-inset-top));
     right: max(16px, env(safe-area-inset-right));
+    transition: transform 200ms var(--easing-smooth), background 200ms var(--easing-smooth);
+}
+
+#mainMenuScreen .theme-toggle:hover {
+    transform: scale(1.12) rotate(12deg);
 }
 
 #mainMenuScreen .brand-plate-frame {
@@ -62,6 +75,18 @@
         radial-gradient(80% 60% at 85% 100%, rgba(var(--accent-secondary-rgb), 0.14), transparent 70%);
     box-shadow: inset 0 0 0 1px rgba(var(--accent-secondary-rgb), 0.12);
     pointer-events: none;
+    transition: border-color 200ms var(--easing-smooth), box-shadow 200ms var(--easing-smooth);
+}
+
+.brand-plate-link:hover .brand-plate-frame::after {
+    border-color: rgba(var(--accent-primary-rgb), 0.55);
+    box-shadow:
+        inset 0 0 0 1px rgba(var(--accent-secondary-rgb), 0.12),
+        0 0 32px rgba(var(--accent-primary-rgb), 0.18);
+}
+
+.brand-plate-link:active .brand-plate {
+    transform: translateY(1px) scale(0.992);
 }
 
 /* ── HOME: byline as an editorial rule ───────────────────────────────────── */
@@ -203,8 +228,8 @@
             rgba(var(--text-ink-rgb), 0.015)
         );
         border: 1px solid var(--border-default);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
         box-shadow:
             var(--specular-top),
             var(--shadow-elevated),
@@ -246,6 +271,13 @@
     font-weight: 700;
     letter-spacing: 0.1em;
     color: var(--text-tertiary);
+    pointer-events: none;
+    transition: opacity 200ms var(--easing-smooth), transform 200ms var(--easing-smooth);
+}
+
+.home-playground-hint.hidden {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px);
     pointer-events: none;
 }
 
@@ -301,6 +333,9 @@
     box-shadow: none;
     padding: 0;
     gap: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
 }
 
 .levels-status-banner > span {
@@ -309,6 +344,9 @@
     background: var(--surface-layer-1);
     border: 1px solid var(--border-default);
     box-shadow: var(--specular-top), var(--shadow-card);
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 600;
 }
 
 /* Star-Atlas Chapter accents (Tier 1..5) */
@@ -388,6 +426,17 @@
     border-radius: 16px;
     box-shadow: var(--specular-top), var(--shadow-card);
     gap: 4px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    padding: 10px 8px;
+    position: relative;
+    transition: border-color 200ms var(--easing-smooth),
+                background 200ms var(--easing-smooth),
+                box-shadow 200ms var(--easing-smooth),
+                transform 100ms var(--easing-smooth);
 }
 
 .level-btn .level-num,
@@ -400,6 +449,7 @@
     font-size: 0.94rem;
     font-weight: 700;
     letter-spacing: 0.02em;
+    line-height: 1.2;
 }
 
 .level-btn .level-grid-label {
@@ -408,6 +458,12 @@
     background: rgba(var(--text-ink-rgb), 0.06);
     font-size: 0.68rem;
     white-space: nowrap;
+    line-height: 1.4;
+}
+
+.level-btn .level-status-icon {
+    font-size: 1.1rem;
+    line-height: 1;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -416,6 +472,11 @@
         box-shadow:
             var(--specular-top),
             0 8px 20px rgba(var(--tier-accent-rgb, var(--accent-primary-rgb)), 0.24);
+        transform: translateY(-2px);
+    }
+
+    .level-btn.unlocked:active {
+        transform: translateY(0) scale(0.99);
     }
 }
 
@@ -431,6 +492,12 @@
 .level-btn.completed .level-status-icon {
     color: var(--accent-primary);
     text-shadow: 0 0 12px rgba(var(--accent-primary-rgb), 0.5);
+    animation: starPulse 2s ease-in-out infinite;
+}
+
+@keyframes starPulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.15); opacity: 0.85; }
 }
 
 .level-btn.has-mines {
@@ -449,6 +516,12 @@
     box-shadow:
         var(--specular-top),
         0 6px 22px rgba(var(--accent-secondary-rgb), 0.25);
+    animation: currentPulse 2.5s ease-in-out infinite;
+}
+
+@keyframes currentPulse {
+    0%, 100% { box-shadow: var(--specular-top), 0 6px 22px rgba(var(--accent-secondary-rgb), 0.25); }
+    50% { box-shadow: var(--specular-top), 0 10px 32px rgba(var(--accent-secondary-rgb), 0.38); }
 }
 
 .level-btn.current::before {
@@ -602,4 +675,55 @@
         white-space: normal;
         line-height: 1.3;
     }
+}
+
+/* ── UNLOCK CTA (shared with main menu) ─────────────────────────────────── */
+.levels-unlock-cta {
+    padding: 20px 22px;
+    border-radius: 20px;
+    background: linear-gradient(
+        165deg,
+        rgba(var(--text-ink-rgb), 0.055),
+        rgba(var(--text-ink-rgb), 0.015)
+    );
+    border: 1px solid var(--border-default);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    box-shadow:
+        var(--specular-top),
+        var(--shadow-elevated),
+        0 0 48px rgba(var(--accent-secondary-rgb), 0.1);
+    margin-bottom: 16px;
+    animation: ctaSlideIn 400ms var(--easing-emphasis) both;
+}
+
+@keyframes ctaSlideIn {
+    0% { opacity: 0; transform: translateY(12px); }
+    100% { opacity: 1; transform: translateY(0); }
+}
+
+.levels-unlock-cta-copy {
+    margin: 0 0 14px;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.levels-unlock-cta-button {
+    width: 100%;
+    min-height: 48px;
+    font-size: 1rem;
+}
+
+/* ── SKELETONS ───────────────────────────────────────────────────────────── */
+.level-btn.skeleton {
+    pointer-events: none;
+    background: linear-gradient(
+        90deg,
+        var(--surface-layer-2) 25%,
+        var(--surface-layer-1) 50%,
+        var(--surface-layer-2) 75%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite;
 }

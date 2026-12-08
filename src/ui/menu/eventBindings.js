@@ -14,7 +14,7 @@
 import { toggleTheme } from '../ThemeManager.js';
 
 import { renderLevelsGrid } from '../LevelsScreen.js';
-import { showScreen } from '../ScreenTransition.js';
+import { showScreen, showScreenWithTransition } from '../ScreenTransition.js';
 
 import { bindLocalSetupEvents } from './localSetupEvents.js';
 import { bindLobbyEvents } from './lobbyEvents.js';
@@ -26,7 +26,7 @@ export function bindMenuEventHandlers(deps) {
 
     document.getElementById('levelsMenuBtn')?.addEventListener('click', () => {
         renderLevelsGrid(deps);
-        showScreen('levelsScreen');
+        showScreenWithTransition('levelsScreen');
     });
 
     document.getElementById('localPlayBtn')?.addEventListener('click', () => {

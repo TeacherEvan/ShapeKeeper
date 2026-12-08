@@ -371,7 +371,7 @@ describe('WelcomeAnimation sprite interactions and ripples', () => {
         );
 
         expect(events).toContainEqual(
-            expect.objectContaining({ type: 'supernova', x: 300, y: 300, speed: 5 })
+            expect.objectContaining({ type: 'supernova', x: 300, y: 300, speed: 6 })
         );
         expect(anim.sparks.length).toBeGreaterThanOrEqual(20);
     });

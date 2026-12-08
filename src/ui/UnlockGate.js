@@ -228,15 +228,16 @@ function buildDialog() {
 
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
+        const submittedKey = input.value.trim();
         submit.disabled = true;
         setStatus('Checking the key…', 'info');
-        const result = await validateLicenseKey(input.value);
+        const result = await validateLicenseKey(submittedKey);
         submit.disabled = false;
         if (!result.valid) {
             setStatus(result.reason, 'error');
             return;
         }
-        writeStoredLicense(input.value.trim());
+        writeStoredLicense(submittedKey);
         LevelsProgress.setEntitled(true);
         if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
             window.dispatchEvent(

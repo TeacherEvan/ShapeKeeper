@@ -154,8 +154,26 @@
         radial-gradient(120% 80% at 8% -12%, var(--nebula-1), transparent 62%),
         radial-gradient(110% 75% at 96% -6%, var(--nebula-2), transparent 64%),
         radial-gradient(85% 65% at 50% 42%, rgba(var(--accent-secondary-rgb), 0.06), transparent 70%),
-        radial-gradient(140% 90% at 50% 118%, var(--nebula-3), transparent 66%);
+        radial-gradient(140% 90% at 50% 118%, var(--nebula-3), transparent 66%),
+        radial-gradient(60% 50% at 50% 50%, rgba(var(--accent-primary-rgb), 0.035), transparent 75%);
     background-repeat: no-repeat;
+    background-attachment: fixed;
+}
+
+/* Subtle vignette for focus — pseudo on screen to avoid extra DOM */
+.screen::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.18) 100%);
+    opacity: 0.6;
+}
+
+[data-theme='dark'] .screen::before {
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.35) 100%);
+    opacity: 0.45;
 }
 
 #winnerScreen {

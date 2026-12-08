@@ -18,7 +18,7 @@ import {
     STARTUP_STATES,
     createMultiplayerStartupController,
 } from './MultiplayerStartup.js';
-import { showScreen } from './ScreenTransition.js';
+import { showScreen, showScreenWithTransition } from './ScreenTransition.js';
 import { showToast } from './Toast.js';
 
 const configuredStartupTimeoutMs = Number(globalThis.window?.__SHAPEKEEPER_STARTUP_TIMEOUT_MS);
@@ -475,6 +475,7 @@ export function initializeMenuNavigation() {
         resetStartupState,
         retryGameStartupSync,
         leaveFailedStartup,
+        showScreenWithTransition,
     });
 }
 

@@ -1,26 +1,114 @@
-.menu-btn::before,
-.ready-btn::before {
+/* ── Button Ripple (tap feedback) ───────────────────────────────────────── */
+.menu-btn,
+.start-btn,
+.ready-btn,
+.back-btn,
+.grid-btn,
+.copy-btn,
+.copy-invite-btn,
+.leave-btn,
+.level-btn,
+.control-btn,
+.populate-btn,
+.sound-btn,
+.loading-action-btn {
+    position: relative;
+    overflow: hidden;
+}
+
+.menu-btn::after,
+.start-btn::after,
+.ready-btn::after,
+.back-btn::after,
+.grid-btn::after,
+.copy-btn::after,
+.copy-invite-btn::after,
+.leave-btn::after,
+.level-btn::after,
+.control-btn::after,
+.populate-btn::after,
+.sound-btn::after,
+.loading-action-btn::after {
     content: '';
     position: absolute;
     inset: 0;
-    background: rgba(255, 255, 255, 0.12);
     border-radius: inherit;
-    transform: scale(0.85);
+    background: radial-gradient(circle at var(--ripple-x, 50%) var(--ripple-y, 50%), 
+        rgba(255, 255, 255, 0.35) 0%, 
+        rgba(255, 255, 255, 0.15) 40%, 
+        transparent 70%);
+    transform: scale(0);
     opacity: 0;
     pointer-events: none;
-    transition:
-        transform 0.25s var(--easing-smooth),
-        opacity 0.25s var(--easing-smooth);
+    transition: transform 0.35s var(--easing-smooth), opacity 0.35s var(--easing-smooth);
 }
 
+.menu-btn:active::after,
+.start-btn:active::after,
+.ready-btn:active::after,
+.back-btn:active::after,
+.grid-btn:active::after,
+.copy-btn:active::after,
+.copy-invite-btn:active::after,
+.leave-btn:active::after,
+.level-btn:active::after,
+.control-btn:active::after,
+.populate-btn:active::after,
+.sound-btn:active::after,
+.loading-action-btn:active::after {
+    transform: scale(2.5);
+    opacity: 1;
+    transition-duration: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .menu-btn::after,
+    .start-btn::after,
+    .ready-btn::after,
+    .back-btn::after,
+    .grid-btn::after,
+    .copy-btn::after,
+    .copy-invite-btn::after,
+    .leave-btn::after,
+    .level-btn::after,
+    .control-btn::after,
+    .populate-btn::after,
+    .sound-btn::after,
+    .loading-action-btn::after {
+        display: none;
+    }
+}
+
+/* ── Hover Glow (desktop) ───────────────────────────────────────────────── */
 @media (hover: hover) and (pointer: fine) {
+    .menu-btn::before,
+    .ready-btn::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: rgba(255, 255, 255, 0.12);
+        border-radius: inherit;
+        transform: scale(0.85);
+        opacity: 0;
+        pointer-events: none;
+        transition:
+            transform 0.25s var(--easing-smooth),
+            opacity 0.25s var(--easing-smooth);
+    }
+
     .menu-btn:hover::before,
     .ready-btn:hover::before {
         transform: scale(1);
         opacity: 1;
     }
+
+    .level-btn.unlocked:hover {
+        --ripple-x: 50%;
+        --ripple-y: 50%;
+    }
 }
 
+/* ── Focus Rings ────────────────────────────────────────────────────────── */
 .menu-btn:focus-visible,
 .grid-btn:focus-visible,
 .start-btn:focus-visible,
@@ -32,7 +120,9 @@
 .sound-btn:focus-visible,
 .populate-btn:focus-visible,
 .theme-toggle:focus-visible,
-.loading-action-btn:focus-visible {
+.loading-action-btn:focus-visible,
+.level-btn:focus-visible,
+.control-btn:focus-visible {
     outline: 3px solid var(--accent-primary);
     outline-offset: 3px;
 }
@@ -44,6 +134,7 @@
     box-shadow: none;
 }
 
+/* ── Loading Spinner ────────────────────────────────────────────────────── */
 .btn-loading {
     position: relative;
     pointer-events: none;
@@ -70,20 +161,19 @@
     }
 }
 
+/* ── Scroll Snap (setup screens) ────────────────────────────────────────── */
 @supports (scroll-snap-type: y mandatory) {
     .screen.active {
         scroll-snap-type: y proximity;
         overflow-y: auto;
     }
 
-    /* Setup sections are tall stacked cards. Snapping one to the top when a
-     * screen opens hid that screen's own heading (Local Play started 159px
-     * scrolled down), so only short snap rails opt in via `.snap-start`. */
     .snap-start {
         scroll-snap-align: start;
     }
 }
 
+/* ── High Contrast ──────────────────────────────────────────────────────── */
 @media (prefers-contrast: more) {
     :root {
         --border-color: #000000;
@@ -102,6 +192,7 @@
     }
 }
 
+/* ── Touch Targets ──────────────────────────────────────────────────────── */
 @media (any-pointer: coarse) {
     .menu-btn,
     .start-btn,
@@ -110,11 +201,13 @@
     .grid-btn,
     .copy-invite-btn,
     .exit-btn,
-    .populate-btn {
+    .populate-btn,
+    .level-btn {
         min-height: 44px;
     }
 }
 
+/* ── Forced Colors (Windows High Contrast) ─────────────────────────────── */
 @media (forced-colors: active) {
     :focus-visible {
         outline: 2px solid Highlight;
@@ -133,4 +226,42 @@
     align-items: center;
 }
 
-/* TODO: [UX] Consider adding haptic feedback hints via CSS. */
+/* ── Screen Transition Helpers ──────────────────────────────────────────── */
+.screen {
+    transition: opacity 200ms var(--easing-smooth), transform 200ms var(--easing-smooth);
+}
+
+.screen.active {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.screen:not(.active) {
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .screen {
+        transition: none;
+    }
+}
+
+/* ── Skeleton Shimmer ───────────────────────────────────────────────────── */
+@keyframes shimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+}
+
+.skeleton {
+    background: linear-gradient(
+        90deg,
+        var(--surface-layer-2) 25%,
+        var(--surface-layer-1) 50%,
+        var(--surface-layer-2) 75%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite;
+    border-radius: 8px;
+}

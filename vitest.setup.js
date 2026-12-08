@@ -40,6 +40,13 @@ Object.defineProperty(global, 'sessionStorage', {
     configurable: true,
 });
 
+// Ensure globalThis.process exists for modules that read process.env
+if (typeof globalThis.process === 'undefined') {
+    globalThis.process = { env: {} };
+} else if (!globalThis.process.env) {
+    globalThis.process.env = {};
+}
+
 // Mock crypto.getRandomValues if not available
 if (typeof global.crypto === 'undefined') {
     global.crypto = {

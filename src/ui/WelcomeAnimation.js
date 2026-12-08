@@ -9,7 +9,7 @@
 import { LevelsProgress, getVisibleSpriteCount } from './LevelsProgress.js';
 import { SpriteFireworksManager, advanceSpriteLifecycle } from './SpriteFireworks.js';
 import { SPRITE_PALETTES, hexToRgbChannels } from './sprite-palette.js';
-import { SpriteSparks } from './sprite-sparks.js';
+import { SpriteSparks, triggerHaptic } from './sprite-sparks.js';
 import { drawSphereSprite } from './sprite-sphere.js';
 import { SpriteTrail, TRAIL_CAPACITY, TRAIL_MAX_SEGMENT } from './sprite-trail.js';
 
@@ -36,6 +36,10 @@ export function hueForX(x, width) {
     const zone = Math.min(NOTE_ZONES - 1, Math.max(0, Math.floor((x / width) * NOTE_ZONES)));
     return Math.round((zone / (NOTE_ZONES - 1)) * 300);
 }
+
+/** Aurora band data for background shimmer effect. */
+const AURORA_BANDS = 4;
+const AURORA_SPEED = 0.015; // px per frame at 60Hz
 
 export class WelcomeAnimation {
     constructor() {
@@ -83,6 +87,10 @@ export class WelcomeAnimation {
                 : null;
         this.reducedMotion = Boolean(this._motionMediaQuery?.matches);
         this.onInteractionCallback = null;
+
+        // Aurora shimmer state
+        this.auroraBands = [];
+        this.initAuroraBands();
 
         this.initializeCanvas();
         this.createParticles();
@@ -152,6 +160,30 @@ export class WelcomeAnimation {
                 } else if (!this.isScreenPaused && !document.hidden) {
                     this.resume();
                 }
+            });
+        }
+    }
+
+    /** Initialize aurora shimmer bands for background depth. */
+    initAuroraBands() {
+        const w = this.logicalWidth || 800;
+        const h = this.logicalHeight || 600;
+        let seed = ((Math.round(w) * 73856093) ^ (Math.round(h) * 19349663)) >>> 0 || 1337;
+        const rand = () => {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            return seed / 4294967296;
+        };
+
+        this.auroraBands = [];
+        for (let i = 0; i < AURORA_BANDS; i++) {
+            const hue = Math.round(rand() * 360);
+            this.auroraBands.push({
+                y: rand() * h,
+                height: 40 + rand() * 80,
+                hue,
+                alpha: 0.02 + rand() * 0.04,
+                speed: AURORA_SPEED * (0.7 + rand() * 0.6),
+                phase: rand() * Math.PI * 2,
             });
         }
     }
@@ -598,6 +630,22 @@ export class WelcomeAnimation {
 
             this.applyFlockingBehavior(particle);
 
+            // Magnetic snap: when a sprite is grabbed, nearby particles are gently pulled toward cursor
+            const grab = this.grabbedSprites.values().next().value;
+            if (grab) {
+                const gx = grab.particle.x;
+                const gy = grab.particle.y;
+                const dx = gx - particle.x;
+                const dy = gy - particle.y;
+                const dist = Math.hypot(dx, dy);
+                const MAGNET_RADIUS = 140;
+                if (dist < MAGNET_RADIUS && dist > 15) {
+                    const pull = 0.15 * (1 - dist / MAGNET_RADIUS) * 0.8;
+                    particle.vx += (dx / dist) * pull;
+                    particle.vy += (dy / dist) * pull;
+                }
+            }
+
             // Swirl or gravitational singularity around active pointers
             for (const ptr of this.activePointers.values()) {
                 const dx = ptr.x - particle.x;
@@ -879,6 +927,8 @@ export class WelcomeAnimation {
                     driftY: grab.vy * 0.25,
                 });
             }
+            // Haptic feedback on fling
+            triggerHaptic(8);
             this.notifyInteraction({ type: 'fling', x, y, speed });
         } else if (this.activePointers.has(e.pointerId)) {
             const ptr = this.activePointers.get(e.pointerId);
@@ -908,14 +958,27 @@ export class WelcomeAnimation {
                     x: ptr.x,
                     y: ptr.y,
                     radius: 4,
-                    maxRadius: 280,
+                    maxRadius: 320,
                     alpha: 1.0,
                     baseAlpha: 1.0,
                     t: 0,
                     hue: hueForX(ptr.x, this.logicalWidth),
                 });
-                this.emitSparks(ptr.x, ptr.y, this.noteInk(ptr.x), { count: 24, speed: 5.5 });
-                this.notifyInteraction({ type: 'supernova', x: ptr.x, y: ptr.y, speed: 5 });
+                // Secondary inner ripple for depth
+                this.ripples.push({
+                    x: ptr.x,
+                    y: ptr.y,
+                    radius: 4,
+                    maxRadius: 180,
+                    alpha: 0.6,
+                    baseAlpha: 0.6,
+                    t: 0.15,
+                    hue: hueForX(ptr.x, this.logicalWidth),
+                });
+                this.emitSparks(ptr.x, ptr.y, this.noteInk(ptr.x), { count: 36, speed: 6.5 });
+                // Strong haptic for supernova
+                triggerHaptic([20, 30, 20]);
+                this.notifyInteraction({ type: 'supernova', x: ptr.x, y: ptr.y, speed: 6 });
             } else if (
                 heldDuration < 280 &&
                 travelled <= TAP_SLOP_PX &&
@@ -933,6 +996,7 @@ export class WelcomeAnimation {
                     hue: hueForX(ptr.x, this.logicalWidth),
                 });
                 this.emitSparks(ptr.x, ptr.y, this.noteInk(ptr.x), { count: 10, speed: 3.2 });
+                triggerHaptic(6);
                 this.notifyInteraction({ type: 'ripple', x: ptr.x, y: ptr.y, speed: 3 });
             }
             this.activePointers.delete(e.pointerId);
@@ -969,6 +1033,7 @@ export class WelcomeAnimation {
             return;
         }
 
+        this.drawAuroraShimmer(this.ctx);
         this.drawCelestialStage(this.ctx);
         const particleAlpha = 0.85;
 
@@ -1040,6 +1105,39 @@ export class WelcomeAnimation {
         if (this.isEasterEggActive && !this.isDimmed) {
             this.fireworksManager.render(this.ctx);
         }
+    }
+
+    /** Draw subtle aurora shimmer bands for background atmospheric depth. */
+    drawAuroraShimmer(ctx) {
+        if (this.reducedMotion) return;
+        const w = this.logicalWidth;
+        const h = this.logicalHeight;
+        if (!(w > 0) || !(h > 0)) return;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+
+        for (const band of this.auroraBands) {
+            // Slow horizontal drift
+            band.y = ((band.y + band.speed) % (h + band.height * 2)) - band.height;
+
+            // Pulsing alpha
+            const pulse = 0.6 + 0.4 * Math.sin(this.lastFrameTime * 0.0008 + band.phase);
+            const alpha = band.alpha * pulse * (this.isDarkTheme() ? 1 : 0.5);
+
+            const gradient = ctx.createLinearGradient(0, band.y, 0, band.y + band.height);
+            gradient.addColorStop(0, `hsla(${band.hue}, 70%, ${this.isDarkTheme() ? 55 : 45}%, 0)`);
+            gradient.addColorStop(
+                0.5,
+                `hsla(${band.hue}, 70%, ${this.isDarkTheme() ? 55 : 45}%, ${alpha})`
+            );
+            gradient.addColorStop(1, `hsla(${band.hue}, 70%, ${this.isDarkTheme() ? 55 : 45}%, 0)`);
+
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, band.y, w, band.height);
+        }
+
+        ctx.restore();
     }
 
     /** Note-coloured double ring with a soft fill; thins as it fades. */
@@ -1124,30 +1222,74 @@ export class WelcomeAnimation {
 
     drawTrails(alpha) {
         const ctx = this.ctx;
-        const trailAlpha = alpha * 0.3;
-        ctx.globalAlpha = trailAlpha;
-        ctx.lineWidth = 1.4;
+        const baseTrailAlpha = alpha * 0.3;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
-        const strokeRun = (run) => {
+        const strokeRun = (run, particle) => {
             if (run.length < 2) return;
+            // Calculate average velocity for this run to modulate trail intensity
+            let totalVx = 0,
+                totalVy = 0,
+                velCount = 0;
+            if (particle._recentVelocities && particle._recentVelocities.length > 0) {
+                for (const v of particle._recentVelocities) {
+                    totalVx += v.vx;
+                    totalVy += v.vy;
+                    velCount++;
+                }
+            }
+            const avgSpeed =
+                velCount > 0
+                    ? Math.hypot(totalVx / velCount, totalVy / velCount)
+                    : particle.maxSpeed * 0.5;
+            // Normalize speed (0-1): maxSpeed is ~1.8, so avgSpeed/2.5 gives ~0-0.7 range
+            const speedNorm = Math.min(1, avgSpeed / 2.5);
+
+            // Trail opacity scales with speed (slow = faint, fast = vivid)
+            const trailAlpha = baseTrailAlpha * (0.3 + 0.7 * speedNorm);
+            ctx.globalAlpha = trailAlpha;
+
+            // Trail width tapers from head (1.6px) to tail (0.4px)
+            ctx.lineWidth = 1.6;
+
+            // Color shifts toward accent-primary at high velocity
+            const isDark = this.isDarkTheme();
+            const accentHue = isDark ? 45 : 30; // gold hue
+            const speedHue = speedNorm > 0.5 ? accentHue : null;
+
             ctx.beginPath();
             ctx.moveTo(run[0].x, run[0].y);
             for (let i = 1; i < run.length; i++) {
+                const t = i / (run.length - 1); // 0 at tail, 1 at head
+                // Taper width
+                ctx.lineWidth = 0.4 + 1.2 * t;
+                // Color shift at high speed
+                if (speedHue !== null && t > 0.6) {
+                    const shiftAmt = ((t - 0.6) / 0.4) * speedNorm;
+                    ctx.strokeStyle = `hsla(${speedHue}, 90%, ${isDark ? 65 : 45}%, ${trailAlpha * shiftAmt})`;
+                } else {
+                    ctx.strokeStyle = particle.color;
+                }
                 ctx.lineTo(run[i].x, run[i].y);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(run[i].x, run[i].y);
             }
-            ctx.stroke();
         };
 
         for (let particle of this.floatingParticles) {
             if (particle.fireworksState && particle.fireworksState.phase !== 'alive') continue;
             if (!particle.trail || particle.trail.length < 2) continue;
 
-            ctx.strokeStyle = particle.color;
+            // Store recent velocities for trail modulation (last 5 frames)
+            if (!particle._recentVelocities) particle._recentVelocities = [];
+            particle._recentVelocities.unshift({ vx: particle.vx, vy: particle.vy });
+            if (particle._recentVelocities.length > 5) particle._recentVelocities.pop();
+
             // forEachRun drops teleport segments (edge wrap, drag, resize) so a
             // sprite can never paint a full-span line across the canvas.
-            particle.trail.forEachRun(strokeRun, TRAIL_MAX_SEGMENT);
+            particle.trail.forEachRun((run) => strokeRun(run, particle), TRAIL_MAX_SEGMENT);
         }
         ctx.globalAlpha = 1;
     }
