@@ -1113,6 +1113,7 @@ export class WelcomeAnimation {
         const w = this.logicalWidth;
         const h = this.logicalHeight;
         if (!(w > 0) || !(h > 0)) return;
+        if (typeof ctx.createLinearGradient !== 'function') return;
 
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
