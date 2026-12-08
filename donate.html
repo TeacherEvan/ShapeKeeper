@@ -177,11 +177,17 @@
                 text-align: left;
             }
 
-            .paystack-donation h2 {
+            .paystack-donation h2,
+            .paypal-donation h2 {
                 margin: 0;
                 color: var(--ink);
                 font-size: 1rem;
                 font-weight: 700;
+            }
+
+            .paystack-fields {
+                display: grid;
+                gap: 10px;
             }
 
             .paypal-donation label,
@@ -294,6 +300,10 @@
                 .tip-platforms .paystack-donation {
                     grid-column: 1 / -1;
                 }
+
+                .paystack-fields {
+                    grid-template-columns: 1fr 1.4fr;
+                }
             }
 
             @media (prefers-reduced-motion: reduce) {
@@ -326,38 +336,42 @@
                         novalidate
                     >
                         <h2>Tip with Paystack (ZAR)</h2>
-                        <label for="paystackDonationAmount">
-                            Tip amount (ZAR)
-                            <select id="paystackDonationAmount" name="amount_zar">
-                                <option value="10">R10</option>
-                                <option value="20" selected>R20</option>
-                                <option value="50">R50</option>
-                                <option value="100">R100</option>
-                            </select>
-                        </label>
-                        <label for="paystackDonationEmail">
-                            Receipt email
-                            <input
-                                id="paystackDonationEmail"
-                                name="email"
-                                type="email"
-                                autocomplete="email"
-                                inputmode="email"
-                                placeholder="you@example.com"
-                                required
-                            />
-                        </label>
+                        <div class="paystack-fields">
+                            <label for="paystackDonationAmount">
+                                Tip amount (ZAR)
+                                <select id="paystackDonationAmount" name="amount_zar">
+                                    <option value="10">R10</option>
+                                    <option value="20" selected>R20</option>
+                                    <option value="50">R50</option>
+                                    <option value="100">R100</option>
+                                    <option value="200">R200</option>
+                                </select>
+                            </label>
+                            <label for="paystackDonationEmail">
+                                Receipt email
+                                <input
+                                    id="paystackDonationEmail"
+                                    name="email"
+                                    type="email"
+                                    autocomplete="email"
+                                    inputmode="email"
+                                    placeholder="you@example.com"
+                                    required
+                                />
+                            </label>
+                        </div>
                         <button class="button" id="paystackDonationButton" type="submit" disabled>
                             Tip R20 with Paystack
                         </button>
-                        <p id="paystackDonationStatus" role="status">
+                        <p id="paystackDonationStatus" role="status" aria-live="polite">
                             Voluntary tip via Paystack (ZAR). Nothing is unlocked by tipping.
                         </p>
                     </form>
 
                     <form class="paypal-donation" id="paypalDonationForm" novalidate>
+                        <h2>Tip with PayPal (USD)</h2>
                         <label for="paypalDonationAmount">
-                            Donate with PayPal (USD)
+                            Tip amount (USD)
                             <select id="paypalDonationAmount" name="amount_usd">
                                 <option value="1.00">$1</option>
                                 <option value="3.00" selected>$3</option>
@@ -368,7 +382,7 @@
                         <button class="button" id="paypalDonationButton" type="submit" disabled>
                             Donate with PayPal
                         </button>
-                        <p id="paypalDonationStatus" role="status">
+                        <p id="paypalDonationStatus" role="status" aria-live="polite">
                             PayPal donations are not enabled yet. The game stays free either way.
                         </p>
                     </form>

@@ -33,6 +33,12 @@ const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 
 const HEX_128 = /^[0-9a-f]{128}$/i;
 const REF_SHAPE = /^[A-Za-z0-9_-]{6,64}$/;
+const TIP_REF_PREFIX = /^SKTIP-/i;
+
+function hasUsablePaystackSecret(value) {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    return Boolean(trimmed) && !/^\[?SENSITIVE\]?$/i.test(trimmed);
+}
 
 /** Constant-time compare once both sides are known-good 128-char hex. */
 function timingSafeHexEqual(a, b) {
@@ -78,11 +84,12 @@ export default async function handler(req, res) {
         return res.status(405).json({ error: 'Method not allowed' });
     }
 
-    const secret = process.env.PAYSTACK_SECRET_KEY;
-    if (!secret) {
+    const rawSecret = process.env.PAYSTACK_SECRET_KEY;
+    if (!hasUsablePaystackSecret(rawSecret)) {
         logger.error('Webhook not configured: PAYSTACK_SECRET_KEY missing', { requestId });
         return res.status(503).json({ error: 'Webhook not configured' });
     }
+    const secret = rawSecret.trim();
 
     // Raw body BEFORE any signature work: both the HMAC and the JSON must
     // come from the bytes Paystack actually sent.
@@ -165,6 +172,16 @@ export default async function handler(req, res) {
 
             case 'charge.refunded':
             case 'refund.processed': {
+                // Voluntary tips never mint licences, so tip refunds must not write
+                // licence tombstones or trigger bridge revokes.
+                if (reference && TIP_REF_PREFIX.test(reference)) {
+                    logger.info('Voluntary tip refund acknowledged (no licence to revoke)', {
+                        requestId,
+                        event: eventType,
+                        reference,
+                    });
+                    break;
+                }
                 // Tombstone FIRST (an out-of-order late charge.success must
                 // not mint active licences for refunded money), then revoke
                 // the licence record itself so /license/validate rejects it.

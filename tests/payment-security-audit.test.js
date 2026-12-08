@@ -236,7 +236,71 @@ describe('Payment security audit regressions', () => {
         expect(store.markRefunded).toHaveBeenCalledWith('ref_v_refund_1');
         expect(store.revokeByReference).toHaveBeenCalledWith('ref_v_refund_1');
         expect(store.persistBridgeRevoke).toHaveBeenCalledWith('ref_v_refund_1');
+
+        // Voluntary tip refunds must not tombstone licences or invoke bridge revoke.
+        const tipRefundRaw = JSON.stringify({
+            event: 'refund.processed',
+            data: { transaction_reference: 'SKTIP-v_tip_refund_1' },
+        });
+        const tipRefundSig = await hmac512Hex(secret, tipRefundRaw);
+        const tipRes = createRes();
+        await webhook(
+            mockWebhookReq(tipRefundRaw, { 'x-paystack-signature': tipRefundSig }),
+            tipRes
+        );
+        expect(tipRes.statusCode).toBe(200);
+        expect(store.markRefunded).toHaveBeenCalledTimes(1);
+        expect(store.persistBridgeRevoke).toHaveBeenCalledTimes(1);
         vi.doUnmock('../api/lib/license-store.js');
+    });
+
+    it('rejects [SENSITIVE] placeholder PAYSTACK_SECRET_KEY across Vercel and Convex handlers', async () => {
+        process.env.PAYSTACK_SECRET_KEY = '[SENSITIVE]';
+        vi.resetModules();
+        const { default: verify } = await import('../api/paystack/verify.js');
+        const { default: webhook } = await import('../api/paystack/webhook.js');
+        const { verifyPaymentHandler: vph, paystackWebhookHandler: pwh } =
+            await import('../convex/http.ts');
+
+        const verifyRes = createRes();
+        await verify(
+            {
+                method: 'POST',
+                headers: { origin: 'https://shape-keeper.vercel.app', 'x-real-ip': '203.0.113.71' },
+                body: { kind: 'tip', reference: 'SKTIP-placeholder1', amountKobo: 2000 },
+            },
+            verifyRes
+        );
+        expect(verifyRes.statusCode).toBe(503);
+
+        const webhookRes = createRes();
+        await webhook(mockWebhookReq('{"event":"ping.probe","data":{}}', {}), webhookRes);
+        expect(webhookRes.statusCode).toBe(503);
+
+        const convexVerifyRes = await vph(
+            { runMutation: vi.fn(async () => ({ allowed: true })) },
+            new Request('https://example.convex.site/paystack/verify', {
+                method: 'POST',
+                headers: {
+                    origin: 'https://shape-keeper.vercel.app',
+                    'content-type': 'application/json',
+                },
+                body: JSON.stringify({ reference: 'SK-placeholder123' }),
+            })
+        );
+        expect(convexVerifyRes.status).toBe(503);
+
+        const raw = JSON.stringify({ event: 'ping.probe', data: {} });
+        const forgedSig = await hmac512Hex('[SENSITIVE]', raw);
+        const convexWebhookRes = await pwh(
+            {},
+            new Request('https://example.convex.site/paystack/webhook', {
+                method: 'POST',
+                headers: { 'x-paystack-signature': forgedSig },
+                body: raw,
+            })
+        );
+        expect(convexWebhookRes.status).toBe(401);
     });
 
     it('Convex bridgeRecordLicenceHandler sanitizes internal errors without leaking stack/stage', async () => {
@@ -304,6 +368,85 @@ describe('Payment security audit regressions', () => {
         expect(document.getElementById('payShortcutUnlock').hidden).toBe(true);
         expect(document.getElementById('payShortcutTip').getAttribute('href')).toBe('donate.html');
         expect(document.getElementById('brandPlateLink').getAttribute('href')).toBe('donate.html');
+    });
+
+    it('Convex webhook and bridge reject/ignore SKTIP- tip references without minting licences', async () => {
+        const prevSecret = process.env.PAYSTACK_SECRET_KEY;
+        const prevBridge = process.env.BRIDGE_TOKEN;
+        const prevAmount = process.env.PAYSTACK_AMOUNT_KOBO;
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + 'a'.repeat(40);
+        process.env.BRIDGE_TOKEN = 'b'.repeat(40);
+        process.env.PAYSTACK_AMOUNT_KOBO = '2000';
+        vi.resetModules();
+        const { paystackWebhookHandler: pwh, bridgeRecordLicenceHandler: brh } =
+            await import('../convex/http.ts');
+        try {
+            const payload = JSON.stringify({
+                event: 'charge.success',
+                data: {
+                    reference: 'SKTIP-webhook999',
+                    status: 'success',
+                    amount: 2000,
+                    currency: 'ZAR',
+                },
+            });
+            const sig = await hmac512Hex(process.env.PAYSTACK_SECRET_KEY, payload);
+            const runMutation = vi.fn();
+            const webhookRes = await pwh(
+                { runMutation },
+                new Request('https://example.convex.site/paystack/webhook', {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        'x-paystack-signature': sig,
+                    },
+                    body: payload,
+                })
+            );
+            expect(webhookRes.status).toBe(200);
+            expect(runMutation).not.toHaveBeenCalled();
+
+            const bridgeRes = await brh(
+                { runMutation },
+                new Request('https://example.convex.site/bridge/record-licence', {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        'x-bridge-token': 'b'.repeat(40),
+                    },
+                    body: JSON.stringify({ reference: 'SKTIP-bridge999', amountKobo: 2000 }),
+                })
+            );
+            expect(bridgeRes.status).toBe(400);
+            expect(runMutation).not.toHaveBeenCalled();
+
+            // Tip refund webhook must also be ignored without touching licence tombstones.
+            const refundPayload = JSON.stringify({
+                event: 'charge.refunded',
+                data: { reference: 'SKTIP-webhook999' },
+            });
+            const refundSig = await hmac512Hex(process.env.PAYSTACK_SECRET_KEY, refundPayload);
+            const refundWebhookRes = await pwh(
+                { runMutation },
+                new Request('https://example.convex.site/paystack/webhook', {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        'x-paystack-signature': refundSig,
+                    },
+                    body: refundPayload,
+                })
+            );
+            expect(refundWebhookRes.status).toBe(200);
+            expect(runMutation).not.toHaveBeenCalled();
+        } finally {
+            if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+            else process.env.PAYSTACK_SECRET_KEY = prevSecret;
+            if (prevBridge === undefined) delete process.env.BRIDGE_TOKEN;
+            else process.env.BRIDGE_TOKEN = prevBridge;
+            if (prevAmount === undefined) delete process.env.PAYSTACK_AMOUNT_KOBO;
+            else process.env.PAYSTACK_AMOUNT_KOBO = prevAmount;
+        }
     });
 
     it('deriveLicenceKey stays identical across Vercel and Convex modules', async () => {
@@ -399,6 +542,22 @@ describe('Payment security audit regressions', () => {
                 unlockAttemptRes
             );
             expect(unlockAttemptRes.statusCode).toBe(400);
+
+            // 5. Redirect return without explicit amountKobo still validates against ALLOWED_TIP_KOBO
+            const redirectRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.55',
+                    },
+                    body: { kind: 'tip', reference: 'SKTIP-redirect99' },
+                },
+                redirectRes
+            );
+            expect(redirectRes.statusCode).toBe(200);
+            expect(redirectRes.body.tip).toBe(true);
         } finally {
             vi.unstubAllGlobals();
             if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;

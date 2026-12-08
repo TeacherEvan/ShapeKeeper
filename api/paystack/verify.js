@@ -20,8 +20,13 @@ import {
 import { logger } from '../lib/logger.js';
 
 const PAYSTACK_API = 'https://api.paystack.co/transaction/verify/';
-const ALLOWED_TIP_KOBO = new Set([1000, 2000, 5000, 10000]); // R10, R20, R50, R100
+const ALLOWED_TIP_KOBO = new Set([1000, 2000, 5000, 10000, 20000]); // R10, R20, R50, R100, R200
 const TIP_REF_RE = /^SKTIP-[A-Za-z0-9_-]{8,48}$/;
+
+function hasUsablePaystackSecret(value) {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    return Boolean(trimmed) && !/^\[?SENSITIVE\]?$/i.test(trimmed);
+}
 
 export default async function handler(req, res) {
     applySecurityHeaders(res);
@@ -57,9 +62,11 @@ export default async function handler(req, res) {
         if (!reference || !TIP_REF_RE.test(reference)) {
             return res.status(400).json({ ok: false, reason: 'Invalid tip payment reference' });
         }
-        tipAmountKobo = Number(req.body?.amountKobo);
-        if (!Number.isInteger(tipAmountKobo) || !ALLOWED_TIP_KOBO.has(tipAmountKobo)) {
-            return res.status(400).json({ ok: false, reason: 'Invalid tip amount' });
+        if (req.body?.amountKobo !== undefined && req.body?.amountKobo !== null) {
+            tipAmountKobo = Number(req.body.amountKobo);
+            if (!Number.isInteger(tipAmountKobo) || !ALLOWED_TIP_KOBO.has(tipAmountKobo)) {
+                return res.status(400).json({ ok: false, reason: 'Invalid tip amount' });
+            }
         }
     } else {
         expectedKobo = getExpectedKobo();
@@ -76,12 +83,13 @@ export default async function handler(req, res) {
         }
     }
 
-    const secret = process.env.PAYSTACK_SECRET_KEY;
-    if (!secret) {
+    const rawSecret = process.env.PAYSTACK_SECRET_KEY;
+    if (!hasUsablePaystackSecret(rawSecret)) {
         return res
             .status(503)
             .json({ ok: false, reason: 'Payments not configured - secret missing' });
     }
+    const secret = rawSecret.trim();
 
     try {
         const response = await fetch(`${PAYSTACK_API}${encodeURIComponent(reference)}`, {
@@ -99,7 +107,16 @@ export default async function handler(req, res) {
         const data = payload?.data;
 
         if (isTip) {
-            if (!paymentMatchesOrder(data, tipAmountKobo, getExpectedCurrency())) {
+            const matchedAmount =
+                tipAmountKobo !== null
+                    ? tipAmountKobo
+                    : ALLOWED_TIP_KOBO.has(Number(data?.amount))
+                      ? Number(data.amount)
+                      : -1;
+            if (
+                matchedAmount < 0 ||
+                !paymentMatchesOrder(data, matchedAmount, getExpectedCurrency())
+            ) {
                 return res
                     .status(402)
                     .json({ ok: false, reason: 'Tip payment did not match the selected amount.' });

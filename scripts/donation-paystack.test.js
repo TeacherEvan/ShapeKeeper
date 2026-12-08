@@ -11,6 +11,7 @@ function mountPaystackTipForm() {
                 <option value="20" selected>R20</option>
                 <option value="50">R50</option>
                 <option value="100">R100</option>
+                <option value="200">R200</option>
             </select>
             <input id="paystackDonationEmail" name="email" type="email" />
             <button id="paystackDonationButton" type="submit" disabled>Tip R20 with Paystack</button>
@@ -114,5 +115,92 @@ describe('donation-paystack.js', () => {
         expect(status.textContent).toContain('Tip received (R50)');
         expect(sessionStorage.getItem('paystack_licence_key')).toBeNull();
         expect(localStorage.length).toBe(0);
+    });
+
+    it('verifies mobile redirect return (?reference=SKTIP-...) and scrubs URL without unlocking', async () => {
+        mountPaystackTipForm();
+        window.PAYSTACK_PUBLIC_KEY = VALID_PK;
+        window.PAYSTACK_VERIFY_URL = '/api/paystack/verify';
+        window.PaystackPop = { setup: vi.fn() };
+
+        window.history.replaceState({}, '', '/donate.html?reference=SKTIP-redirect123456');
+        const fetchMock = vi.fn(async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                ok: true,
+                tip: true,
+                amountKobo: 10000,
+                currency: 'ZAR',
+                unlocked: false,
+            }),
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        window.ShapeKeeperConfigurePaystackTip();
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(window.location.search).toBe('');
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+            kind: 'tip',
+            reference: 'SKTIP-redirect123456',
+        });
+        expect(document.getElementById('paystackDonationStatus').textContent).toContain(
+            'Tip received (R100)'
+        );
+        expect(sessionStorage.getItem('paystack_licence_key')).toBeNull();
+        expect(localStorage.length).toBe(0);
+    });
+
+    it('keeps redirect tip confirmation status even when inline.js is missing or fails to load', async () => {
+        mountPaystackTipForm();
+        window.PAYSTACK_PUBLIC_KEY = VALID_PK;
+        window.PAYSTACK_VERIFY_URL = '/api/paystack/verify';
+
+        window.history.replaceState({}, '', '/donate.html?reference=SKTIP-mobile3ds999');
+        const fetchMock = vi.fn(async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                ok: true,
+                tip: true,
+                amountKobo: 20000,
+                currency: 'ZAR',
+                unlocked: false,
+            }),
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        window.ShapeKeeperConfigurePaystackTip();
+        const injected = document.querySelector(
+            'script[src="https://js.paystack.co/v1/inline.js"]'
+        );
+        expect(injected).not.toBeNull();
+        if (typeof injected.onerror === 'function') injected.onerror();
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(document.getElementById('paystackDonationStatus').textContent).toContain(
+            'Tip received (R200)'
+        );
+        injected.remove();
+    });
+
+    it('falls back to /api/paystack/verify when PAYSTACK_VERIFY_URL points to Convex, but rejects untrusted hosts', () => {
+        mountPaystackTipForm();
+        window.PAYSTACK_PUBLIC_KEY = VALID_PK;
+        window.PAYSTACK_VERIFY_URL = 'https://precise-ladybug-504.convex.site/paystack/verify';
+        window.PaystackPop = { setup: vi.fn() };
+
+        window.ShapeKeeperConfigurePaystackTip();
+        expect(document.getElementById('paystackDonationButton').disabled).toBe(false);
+
+        mountPaystackTipForm();
+        window.PAYSTACK_VERIFY_URL = 'https://evil.example/api/paystack/verify';
+        window.ShapeKeeperConfigurePaystackTip();
+        expect(document.getElementById('paystackDonationButton').disabled).toBe(true);
+        expect(document.getElementById('paystackDonationStatus').textContent).toContain(
+            'not enabled yet'
+        );
     });
 });

@@ -4,6 +4,8 @@ import { internal } from './_generated/api';
 import { isAllowedOrigin, paymentMatchesOrder, timingSafeHexEqual } from './paystackAuth';
 import { deriveLicenceKey } from './derive';
 
+const TIP_REF_PREFIX = /^SKTIP-/i;
+
 /**
  * Public HTTP surface for Paystack unlock licences.
  *
@@ -19,7 +21,10 @@ import { deriveLicenceKey } from './derive';
 
 // Convex runs actions on Node; read env via globalThis so no @types/node is needed.
 const env = (globalThis as any).process?.env ?? {};
-const SECRET = () => env.PAYSTACK_SECRET_KEY ?? '';
+const SECRET = () => {
+    const raw = typeof env.PAYSTACK_SECRET_KEY === 'string' ? env.PAYSTACK_SECRET_KEY.trim() : '';
+    return raw && !/^\[?SENSITIVE\]?$/i.test(raw) ? raw : '';
+};
 const EXPECTED_KOBO = (): number | null => {
     const raw = env.PAYSTACK_AMOUNT_KOBO;
     if (raw === undefined || raw === null || String(raw).trim() === '') return 1800;
@@ -241,6 +246,9 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
     if (!reference || !/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
         return json({ ok: false, reason: 'Invalid payment reference' }, 400, origin);
     }
+    if (TIP_REF_PREFIX.test(reference)) {
+        return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
+    }
 
     const limited = await consumePublicRateLimits(
         ctx,
@@ -370,6 +378,7 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
     const expectedKobo = EXPECTED_KOBO();
     if (
         event.event === 'charge.success' &&
+        !TIP_REF_PREFIX.test(reference) &&
         expectedKobo !== null &&
         paymentMatchesOrder(data, expectedKobo, EXPECTED_CURRENCY())
     ) {
@@ -379,7 +388,10 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
             typeof data.customer?.email === 'string' ? data.customer.email : undefined,
             Number(data.amount)
         );
-    } else if (event.event === 'charge.refunded' || event.event === 'refund.processed') {
+    } else if (
+        (event.event === 'charge.refunded' || event.event === 'refund.processed') &&
+        !TIP_REF_PREFIX.test(reference)
+    ) {
         // Tombstone first: a refund can arrive before the licence exists.
         await ctx.runMutation(internal.licences.markRefunded, { reference });
         await ctx.runMutation(internal.licences.revokeByReference, { reference });
@@ -459,8 +471,11 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
         if (!/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
             return json({ ok: false, reason: 'Invalid payment reference' }, 400, origin);
         }
+        if (TIP_REF_PREFIX.test(reference)) {
+            return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
+        }
 
-        const secret = env.PAYSTACK_SECRET_KEY ?? '';
+        const secret = SECRET();
         if (!secret) return json({ ok: false, reason: 'Not configured' }, 503, origin);
 
         const key = await deriveLicenceKey(reference, secret);
@@ -499,6 +514,9 @@ export async function bridgeRevokeLicenceHandler(ctx: any, request: Request): Pr
         }
         if (!/^[A-Za-z0-9_-]{6,64}$/.test(reference)) {
             return json({ ok: false, reason: 'Invalid payment reference' }, 400, origin);
+        }
+        if (TIP_REF_PREFIX.test(reference)) {
+            return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
         }
 
         // Tombstone first (webhook parity): an out-of-order late charge.success

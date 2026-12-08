@@ -186,6 +186,17 @@
 
 .brand-plate-link .brand-plate {
     cursor: pointer;
+    transition:
+        transform 180ms var(--easing-smooth),
+        box-shadow 180ms var(--easing-smooth),
+        border-color 180ms var(--easing-smooth);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .brand-plate-link:hover .brand-plate {
+        transform: translateY(-2px) scale(1.012);
+        border-color: rgba(var(--accent-primary-rgb), 0.72);
+    }
 }
 
 .brand-plate-link:focus-visible .brand-plate {
@@ -240,6 +251,12 @@
 @media (prefers-reduced-motion: reduce) {
     .brand-plate-frame {
         animation: none;
+    }
+
+    .brand-plate-link .brand-plate,
+    .brand-plate-link:hover .brand-plate {
+        transition: none;
+        transform: none;
     }
 }
 

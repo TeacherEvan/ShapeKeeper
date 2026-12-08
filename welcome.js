@@ -132,13 +132,22 @@ function initializeApp() {
         }
     }
 
-    // Reset pager and fade soundscape when switching away from main menu
+    // Reset pager and fade soundscape when switching away from main menu;
+    // refresh the dashboard pay/tip shortcut + logo link when returning.
     window.addEventListener('shapekeeper:screenChanged', (e) => {
         if (e.detail?.screenId !== 'mainMenuScreen') {
             if (homePager) homePager.reset();
             updatePagerUI(0);
             if (soundscape) soundscape.fadeOut(1);
+        } else {
+            initializePayShortcut();
         }
+    });
+
+    // Keep the dashboard shortcut and clickable logo synchronized immediately
+    // after an in-app licence unlock or revocation without requiring a reload.
+    window.addEventListener('shapekeeper:entitlementChanged', () => {
+        initializePayShortcut();
     });
 
     // Update menu navigation dependencies with the animation instance

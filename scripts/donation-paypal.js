@@ -71,7 +71,7 @@
         } catch (err) {
             status.textContent =
                 err && err.message === 'not_configured'
-                    ? 'PayPal tips are not enabled on this server yet — Wise tips beside it work right now.'
+                    ? 'PayPal tips are not enabled on this server yet — Paystack (ZAR) and Wise tips on this page work right now.'
                     : 'Could not open PayPal just now. The game remains free — please try again later.';
             button.disabled = false;
         }

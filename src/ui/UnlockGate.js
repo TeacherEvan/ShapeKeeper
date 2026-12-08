@@ -238,6 +238,11 @@ function buildDialog() {
         }
         writeStoredLicense(input.value.trim());
         LevelsProgress.setEntitled(true);
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(
+                new CustomEvent('shapekeeper:entitlementChanged', { detail: { entitled: true } })
+            );
+        }
         setStatus('Unlocked. Every level is open.', 'success');
         if (typeof onUnlockedCallback === 'function') onUnlockedCallback();
         closeDialog();
@@ -282,6 +287,11 @@ export async function revalidateStoredLicense() {
         return { checked: false };
     }
     LevelsProgress.setEntitled(false);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(
+            new CustomEvent('shapekeeper:entitlementChanged', { detail: { entitled: false } })
+        );
+    }
     return { checked: true, valid: false };
 }
 
@@ -314,6 +324,11 @@ export async function adoptSessionLicence() {
         }
         writeStoredLicense(key);
         LevelsProgress.setEntitled(true);
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(
+                new CustomEvent('shapekeeper:entitlementChanged', { detail: { entitled: true } })
+            );
+        }
         return { adopted: true };
     }
     return { adopted: false, reason: result.reason };
