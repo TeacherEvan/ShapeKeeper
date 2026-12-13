@@ -39,7 +39,7 @@
     "license": "MIT",
     "dependencies": {
         "@vercel/kv": "^3.0.0",
-        "convex": "^1.42.3"
+        "convex": "^1.48.0"
     },
     "devDependencies": {
         "@eslint/eslintrc": "^3.3.3",
