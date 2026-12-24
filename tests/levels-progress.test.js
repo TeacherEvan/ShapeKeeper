@@ -20,7 +20,7 @@ describe('LevelsProgress & Grid Progression', () => {
         window.PAYWALL_ENABLED = false;
     });
 
-    it('scales grid sizes across all 5 tiers up to level 100', () => {
+    it('scales grid sizes across all tiers up to MAX_LEVEL', () => {
         // Levels 1-5: 3x3
         expect(getGridSizeForLevel(1)).toEqual({ cols: 3, rows: 3 });
         expect(getGridSizeForLevel(5)).toEqual({ cols: 3, rows: 3 });
@@ -71,7 +71,7 @@ describe('LevelsProgress & Grid Progression', () => {
         expect(state.unlockedLevel).toBe(1);
     });
 
-    it('recordLevelWin unlocks subsequent levels up to 100 and awards +1 sprite per win', () => {
+    it('recordLevelWin unlocks subsequent levels up to MAX_LEVEL and awards +1 sprite per win', () => {
         // Level 1 win
         let state = LevelsProgress.recordLevelWin(1);
         expect(state.levelsTriggered).toBe(true);
@@ -103,11 +103,10 @@ describe('LevelsProgress & Grid Progression', () => {
         expect(state.easterEggJustUnlocked).toBe(false);
         expect(LevelsProgress.isEasterEggUnlocked(state)).toBe(false);
 
-        // Win level 100 -> stays at max level 100 and unlocks easter egg
+        // Win level 100 -> unlocks 101 and triggers the easter egg
         expect(EASTER_EGG_LEVEL).toBe(100);
         state = LevelsProgress.recordLevelWin(100);
-        expect(state.unlockedLevel).toBe(MAX_LEVEL);
-        expect(state.unlockedLevel).toBe(100);
+        expect(state.unlockedLevel).toBe(101);
         expect(state.easterEggJustUnlocked).toBe(true);
         expect(LevelsProgress.isEasterEggUnlocked(state)).toBe(true);
 
@@ -116,6 +115,26 @@ describe('LevelsProgress & Grid Progression', () => {
         state = LevelsProgress.recordLevelWin(100);
         expect(state.spritesObtained).toBe(spritesBefore + 1);
         expect(state.easterEggJustUnlocked).toBe(false);
+    });
+
+    it('holds the 10x15 grand-finale grid for levels 100..130', () => {
+        expect(MAX_LEVEL).toBe(130);
+        expect(getGridSizeForLevel(100)).toEqual({ cols: 10, rows: 15 });
+        expect(getGridSizeForLevel(115)).toEqual({ cols: 10, rows: 15 });
+        expect(getGridSizeForLevel(130)).toEqual({ cols: 10, rows: 15 });
+        // the tier below still ends at 10x10
+        expect(getGridSizeForLevel(99)).toEqual({ cols: 10, rows: 10 });
+    });
+
+    it('keeps levels 1..20 free and gates everything above', () => {
+        expect(FREE_LEVELS).toBe(20);
+        window.PAYWALL_ENABLED = true;
+        for (let level = 1; level <= FREE_LEVELS; level++) {
+            LevelsProgress.recordLevelWin(level);
+        }
+        expect(LevelsProgress.isLevelUnlocked(FREE_LEVELS)).toBe(true);
+        expect(LevelsProgress.isLevelUnlocked(FREE_LEVELS + 1)).toBe(false);
+        expect(LevelsProgress.isLevelUnlocked(101)).toBe(false);
     });
 
     it('keeps every level open while the paywall flag is off', () => {
@@ -143,7 +162,7 @@ describe('LevelsProgress & Grid Progression', () => {
         expect(LevelsProgress.isLevelUnlocked(FREE_LEVELS + 1)).toBe(true);
         expect(LevelsProgress.isLevelUnlocked(MAX_LEVEL)).toBe(true);
         expect(LevelsProgress.isLevelUnlocked(0)).toBe(false);
-        expect(LevelsProgress.isLevelUnlocked(101)).toBe(false);
+        expect(LevelsProgress.isLevelUnlocked(MAX_LEVEL + 1)).toBe(false);
     });
 
     it('caps progression at the free ceiling until entitled', () => {

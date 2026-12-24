@@ -71,7 +71,7 @@ const TIERS = [
     { start: 26, end: 50, label: 'Levels 26–50 · 6×8 Grids' },
     { start: 51, end: 89, label: 'Levels 51–89 · 8×8 Grids' },
     { start: 90, end: 99, label: 'Levels 90–99 · 10×10 Grids' },
-    { start: 100, end: 100, label: 'Level 100 · ★ 10×15 Grand Finale' },
+    { start: 100, end: 130, label: 'Levels 100–130 · ★ 10×15 Grand Finale' },
 ];
 
 function getShowUnlockCta(state) {
@@ -164,7 +164,7 @@ export function renderLevelsGrid(deps) {
             if (mineCount > 0) {
                 btn.classList.add('has-mines');
             }
-            if (lvl === 100) {
+            if (lvl >= 100) {
                 btn.classList.add('level-100');
             }
             btn.dataset.level = String(lvl);

@@ -1,19 +1,19 @@
 /**
  * ShapeKeeper - Levels Progress & Sprite Collection Manager
  *
- * Persists level progress (1..100), grid progression, and collected background sprites.
+ * Persists level progress (1..130), grid progression, and collected background sprites.
  * Key invariants:
- * - Max level = 100.
+ * - Max level = 130.
  * - Level 1 starts with 3x3 grid and only 1 colorful sprite in the background.
  * - Grid tiers:
  *   - Levels 1..25: scales by 1x every 5 levels, from 3x3 up to 7x5.
  *   - Levels 26..50: 6x8.
  *   - Levels 51..89: 8x8.
  *   - Levels 90..99: 10x10.
- *   - Level 100: 10x15.
+ *   - Levels 100..130: 10x15 (the grand-finale grid, held for the last 31 levels).
  * - Turn timer scales by +2s per completed level, capped at 30s.
- * - Free edition: levels 1..FREE_LEVELS (19) are playable and unlock in order.
- *   Levels FREE_LEVELS+1..100 require an entitlement (one purchase unlocks all).
+ * - Free edition: levels 1..FREE_LEVELS (20) are playable and unlock in order.
+ *   Levels FREE_LEVELS+1..130 require an entitlement (one purchase unlocks all).
  * - A save with any progress past FREE_LEVELS, or a completed level above it, is
  *   grandfathered as entitled so existing players never lose access.
  * - Lose a level match: -1 sprite (floored at 1).
@@ -22,7 +22,7 @@
  * - Once "Levels" is triggered, all colorful background sprites are removed and added as players win levels.
  */
 
-export const MAX_LEVEL = 100;
+export const MAX_LEVEL = 130;
 export const EASTER_EGG_LEVEL = 100;
 export const STORAGE_KEY = 'shapekeeper_levels_progress.v1';
 export const BASE_LEVEL_TURN_DURATION_SECONDS = 7;
@@ -41,7 +41,7 @@ export function getVisibleSpriteCount(state = LevelsProgress.getState()) {
     return Math.min(MAX_VISIBLE_SPRITES, Math.max(MIN_SPRITES_AFTER_TRIGGER, collected));
 }
 // Last level playable without a purchase. One purchase unlocks every level after it.
-export const FREE_LEVELS = 19;
+export const FREE_LEVELS = 20;
 
 /**
  * The paywall is opt-in per deployment. While `window.PAYWALL_ENABLED` is not
@@ -64,7 +64,7 @@ export function getTurnDurationForLevel(completedCountOverride) {
 
 export function getGridSizeForLevel(level) {
     const lvl = Math.max(1, Math.min(MAX_LEVEL, Number(level) || 1));
-    if (lvl >= 100) return { cols: 10, rows: 15 };
+    if (lvl >= 100) return { cols: 10, rows: 15 }; // 100..130 share the grand-finale grid
     if (lvl >= 90) return { cols: 10, rows: 10 };
     if (lvl >= 51) return { cols: 8, rows: 8 };
     if (lvl >= 26) return { cols: 6, rows: 8 };
