@@ -6,7 +6,7 @@
  *   - Unlock (R18 Paystack checkout) — only while the paywall is actually
  *     live (PAYWALL_ENABLED + a real checkout URL from the build config)
  *     and the player is not yet entitled.
- *   - Tip the Keeper (donate page: Paystack ZAR tips, PayPal tips, and
+ *   - Tip the Keeper (donate page: Paystack ZAR tips, Ko-fi, and
  *     the manual Wise QR) — always available, unlocks nothing.
  *   - Clicking the ShapeKeeper logo image (#brandPlateLink) opens Paystack
  *     checkout while unentitled + paywall live, or Paystack Tip the Keeper
@@ -31,7 +31,7 @@ export function initializePayShortcut() {
     const tipHref = getDonationUrl() || 'donate.html';
     if (tipLink) {
         tipLink.href = tipHref;
-        tipLink.title = 'Tip the Keeper via Paystack, Wise, or PayPal';
+        tipLink.title = 'Tip the Keeper via Paystack, Wise, or Ko-fi';
         tipLink.hidden = false;
     }
 
@@ -60,7 +60,7 @@ export function initializePayShortcut() {
             brandPlateLink.setAttribute('aria-label', 'Unlock ShapeKeeper with Paystack');
         } else {
             brandPlateLink.href = tipHref;
-            brandPlateLink.title = 'Tip the Keeper via Paystack, Wise, or PayPal';
+            brandPlateLink.title = 'Tip the Keeper via Paystack, Wise, or Ko-fi';
             brandPlateLink.setAttribute('aria-label', 'Tip the Keeper with Paystack');
         }
     }

@@ -1,7 +1,7 @@
 /**
  * Shared HTTP security helpers for Vercel serverless API handlers.
  * Centralizes strict CORS allowlisting, security headers, IP extraction,
- * rate-limit headers, and PayPal/site origin validation.
+ * rate-limit headers, and site origin validation.
  */
 
 const BASE_ALLOWED_ORIGINS = [
@@ -9,11 +9,6 @@ const BASE_ALLOWED_ORIGINS = [
     'http://localhost:3000',
     'http://localhost:5173',
 ];
-
-const PAYPAL_ALLOWED_BASES = new Set([
-    'https://api-m.paypal.com',
-    'https://api-m.sandbox.paypal.com',
-]);
 
 function normalizeValidHttpsOrigin(raw) {
     if (typeof raw !== 'string') return null;
@@ -83,14 +78,6 @@ export function setRateLimitHeaders(res, limit, rateLimit) {
         const retrySeconds = Math.max(1, Math.ceil((rateLimit.resetAt - Date.now()) / 1000));
         res.setHeader('Retry-After', String(retrySeconds));
     }
-}
-
-export function resolvePaypalApiBase() {
-    const raw = (process.env.PAYPAL_API_URL || 'https://api-m.paypal.com').trim();
-    if (!PAYPAL_ALLOWED_BASES.has(raw)) {
-        throw new Error('Unsupported PAYPAL_API_URL');
-    }
-    return raw;
 }
 
 export function resolveSiteOrigin(corsOrigin) {

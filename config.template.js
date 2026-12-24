@@ -74,14 +74,10 @@
         window.DONATION_URL = 'donate.html';
     }
 
-    // PayPal donation endpoint. MUST be a same-origin server route that creates
-    // Orders v2 sessions with the client secret kept server-side. The endpoint
-    // answers 503 "PayPal not configured" until PAYPAL_CLIENT_ID /
-    // PAYPAL_CLIENT_SECRET are set in the Vercel project env, and the donate
-    // page shows a graceful "not enabled yet" message in the meantime — but
-    // the moment those two secrets land, tips start working with no code change.
-    if (typeof window.PAYPAL_DONATION_ENDPOINT !== 'string') {
-        window.PAYPAL_DONATION_ENDPOINT = '/api/paypal/create-order';
+    // Ko-fi tip page — opens in a new tab; Ko-fi hosts the checkout and the
+    // receipt. Empty string hides the tile. Never put a non-https URL here.
+    if (typeof window.KOFI_DONATION_URL !== 'string') {
+        window.KOFI_DONATION_URL = 'https://ko-fi.com/et890601';
     }
 
     // Wise Wisetag tip link — MANUAL ONLY. A sender pays by bank transfer;

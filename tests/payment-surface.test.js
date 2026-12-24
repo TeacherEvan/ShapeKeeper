@@ -1,14 +1,15 @@
 // Payment surface contract tests: checkout page CSP-safety, dashboard pay
-// shortcut presence, PayPal tip contract alignment, and config activation
-// defaults. Run with: npx vitest run tests/payment-surface.test.js
+// shortcut presence, the retired PayPal rail (account closed), the Ko-fi tile,
+// and config activation defaults. Run with:
+// npx vitest run tests/payment-surface.test.js
 //
 // These are deliberate file-level pins, not implementation-coupling theater:
 // each one pins a REAL incident (CSP-eval-blocked checkout, dead Lemon
-// Squeezy default, unmatched PayPal browser/server contract, paywall toggle
-// semantics under the build-time injector).
+// Squeezy default, the PayPal account closure, paywall toggle semantics under
+// the build-time injector).
 
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const read = (p) => readFileSync(resolve(process.cwd(), p), 'utf8');
@@ -92,37 +93,36 @@ describe("dashboard payment shortcut (above the LET'S GO! button)", () => {
     });
 });
 
-describe('PayPal tip contract (server matches scripts/donation-paypal.js)', () => {
-    const createOrder = read('api/paypal/create-order.js');
-    const paypalScript = read('scripts/donation-paypal.js');
+describe('PayPal rail is retired (account closed — do not ship a dead button)', () => {
     const donatePage = read('donate.html');
+    const index = read('index.html');
 
-    it('server returns approve_url the browser reads', () => {
-        expect(createOrder).toContain('approve_url: approveLink');
+    it('no PayPal endpoint, browser script or form survives in the payment surface', () => {
+        expect(existsSync(resolve(process.cwd(), 'api/paypal/create-order.js'))).toBe(false);
+        expect(existsSync(resolve(process.cwd(), 'api/paypal/capture-order.js'))).toBe(false);
+        expect(existsSync(resolve(process.cwd(), 'scripts/donation-paypal.js'))).toBe(false);
+        expect(donatePage).not.toContain('paypalDonation');
+        expect(donatePage).not.toContain('/scripts/donation-paypal.js');
+        expect(index).not.toContain('PAYPAL_DONATION_ENDPOINT');
     });
 
-    it('server accepts the browser payload keys (amount_usd, reference_id)', () => {
-        expect(createOrder).toContain('amount_usd');
-        expect(createOrder).toContain('reference_id');
-        // Tips are pinned to the donate page's whitelisted sizes server-side.
-        expect(createOrder).toContain('ALLOWED_TIP_AMOUNTS');
+    it('config and template no longer advertise a PayPal endpoint', () => {
+        for (const file of ['config.js', 'config.template.js']) {
+            const src = read(file);
+            expect(src).not.toContain('PAYPAL_DONATION_ENDPOINT');
+            expect(src).toContain('KOFI_DONATION_URL');
+        }
     });
 
-    it('return URL carries PayPal success param without {token} placeholder and donate.html captures the order', () => {
-        expect(createOrder).toContain('/donate.html?paypal=success');
-        expect(createOrder).not.toContain('token={token}');
-        expect(paypalScript).toContain('/api/paypal/capture-order');
-        expect(paypalScript).toContain("params.get('token')");
-    });
-
-    it('donate page loads the paypal donation script and has a status target', () => {
-        expect(donatePage).toContain('/scripts/donation-paypal.js');
-        expect(donatePage).toContain('id="paypalDonationStatus"');
-        expect(donatePage).toContain('amount_usd');
+    it('the Ko-fi tile replaces PayPal on the donate page', () => {
+        expect(donatePage).toContain('id="kofiDonation"');
+        expect(donatePage).toContain('href="https://ko-fi.com/et890601"');
+        expect(donatePage).toContain('rel="noopener noreferrer"');
     });
 
     it('tips never unlock content (description promises it too)', () => {
-        expect(createOrder).toContain('Nothing is unlocked by donating');
+        const donate = read('donate.html').toLowerCase();
+        expect(donate).toContain('nothing is unlocked by tipping');
     });
 });
 
@@ -146,11 +146,12 @@ describe('config/paywall activation semantics under the build injector', () => {
         expect(template).not.toMatch(/pk_live_[0-9a-f]{40}/);
     });
 
-    it('PayPal tip endpoint is wired in the template (503 Until creds land)', () => {
+    it('Ko-fi tip URL is wired in the template (https only, no secret material)', () => {
         const template = read('config.template.js');
         expect(template).toMatch(
-            /window\.PAYPAL_DONATION_ENDPOINT\s*=\s*'\/api\/paypal\/create-order'/
+            /window\.KOFI_DONATION_URL\s*=\s*'https:\/\/ko-fi\.com\/et890601'/
         );
+        expect(template).not.toContain('PAYPAL_DONATION_ENDPOINT');
     });
 
     it('UnlockGate no longer defaults to the excluded Lemon Squeezy rail', () => {

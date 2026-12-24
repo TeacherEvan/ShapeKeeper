@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { deriveLicenceKey } from '../convex/derive.ts';
 import { LevelsProgress } from '../src/ui/LevelsProgress.js';
 import { LICENSE_STORAGE_KEY, revalidateStoredLicense } from '../src/ui/UnlockGate.js';
-import captureOrderHandler from '../api/paypal/capture-order.js';
 
 function createRes() {
     return {
@@ -124,17 +123,6 @@ describe('Wave 2 payment & bridge regression gates', () => {
         const payload = await res.json();
         expect(payload.ok).toBe(true);
         expect(payload.key).toBe(expectedKey);
-    });
-
-    it('api/paypal/capture-order rejects path traversal orderID with 400', async () => {
-        process.env.PAYPAL_CLIENT_ID = 'id';
-        process.env.PAYPAL_CLIENT_SECRET = 'sec';
-        const res = createRes();
-        await captureOrderHandler(
-            { method: 'POST', headers: {}, body: { orderID: '../v1/oauth2/token' } },
-            res
-        );
-        expect(res.statusCode).toBe(400);
     });
 
     it('LevelsProgress.setEntitled(false) persists revocation and UnlockGate ignores transient 503', async () => {

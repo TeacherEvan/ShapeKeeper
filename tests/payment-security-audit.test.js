@@ -69,10 +69,8 @@ describe('Payment security audit regressions', () => {
     it('rejects disallowed Origin with 403 and no ACAO header across Vercel payment APIs', async () => {
         const { default: verify } = await import('../api/paystack/verify.js');
         const { default: validate } = await import('../api/license/validate.js');
-        const { default: createOrder } = await import('../api/paypal/create-order.js');
-        const { default: captureOrder } = await import('../api/paypal/capture-order.js');
 
-        for (const handler of [verify, validate, createOrder, captureOrder]) {
+        for (const handler of [verify, validate]) {
             const res = createRes();
             await handler(
                 { method: 'POST', headers: { origin: 'https://evil.example' }, body: {} },
@@ -136,48 +134,6 @@ describe('Payment security audit regressions', () => {
         const badToken = await store.persistBridge('ref_bridge_1', 1800);
         expect(badToken.bridged).toBe(false);
         expect(badToken.reason).toBe('invalid bridge token');
-    });
-
-    it('api/paypal/create-order rejects tampered PAYPAL_API_URL (SSRF prevention)', async () => {
-        process.env.PAYPAL_CLIENT_ID = 'id';
-        process.env.PAYPAL_CLIENT_SECRET = 'sec';
-        process.env.PAYPAL_API_URL = 'https://attacker.example.com';
-        const fetchSpy = vi.fn();
-        vi.stubGlobal('fetch', fetchSpy);
-
-        const { default: createOrder } = await import('../api/paypal/create-order.js');
-        const res = createRes();
-        await createOrder({ method: 'POST', headers: {}, body: { amount_usd: '3.00' } }, res);
-        expect(res.statusCode).toBe(502);
-        expect(fetchSpy).not.toHaveBeenCalled();
-    });
-
-    it('api/paypal/create-order rejects non-paypal.com approve_url', async () => {
-        process.env.PAYPAL_CLIENT_ID = 'id';
-        process.env.PAYPAL_CLIENT_SECRET = 'sec';
-        delete process.env.PAYPAL_API_URL;
-        vi.stubGlobal(
-            'fetch',
-            vi
-                .fn()
-                .mockResolvedValueOnce({
-                    ok: true,
-                    json: async () => ({ access_token: 'tok' }),
-                })
-                .mockResolvedValueOnce({
-                    ok: true,
-                    json: async () => ({
-                        id: 'ORD123',
-                        status: 'CREATED',
-                        links: [{ rel: 'approve', href: 'https://evil-paypal.com/steal' }],
-                    }),
-                })
-        );
-
-        const { default: createOrder } = await import('../api/paypal/create-order.js');
-        const res = createRes();
-        await createOrder({ method: 'POST', headers: {}, body: { amount_usd: '3.00' } }, res);
-        expect(res.statusCode).toBe(502);
     });
 
     it('Convex paystackWebhookHandler handles refund.processed using transaction_reference', async () => {

@@ -1,7 +1,9 @@
-// API endpoint tests for paystack/verify, license/validate, paypal/*
+// API endpoint tests for paystack/verify, license/validate, and the retired PayPal routes
 // Run with: npx vitest run tests/api-endpoints.test.js
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 // Set KV env vars BEFORE importing license-store to force KV usage
 process.env.KV_REST_API_URL = 'http://localhost:8080';
@@ -318,12 +320,13 @@ describe('api/license/validate', () => {
     });
 });
 
-describe('api/paypal/create-order', () => {
-    it('returns 503 when PayPal credentials are missing', async () => {
-        const { default: handler } = await import('../api/paypal/create-order.js');
-        const res = createMockRes();
-        await handler({ method: 'POST', headers: {}, body: { amount_usd: '3.00' } }, res);
-        expect(res.statusCode).toBe(503);
+describe('retired PayPal routes', () => {
+    it('api/paypal endpoints are gone (the account was permanently closed)', () => {
+        // Checked on disk: a static import would be resolved by the bundler at
+        // transform time and fail the whole file instead of this assertion.
+        expect(existsSync(resolve(process.cwd(), 'api/paypal/create-order.js'))).toBe(false);
+        expect(existsSync(resolve(process.cwd(), 'api/paypal/capture-order.js'))).toBe(false);
+        expect(existsSync(resolve(process.cwd(), 'api/paypal'))).toBe(false);
     });
 });
 describe('revokeByReference (webhook refund path)', () => {

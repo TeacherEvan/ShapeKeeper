@@ -7,6 +7,7 @@ import { LevelsProgress, getVisibleSpriteCount } from './src/ui/LevelsProgress.j
 import { LiveLobbyManager, getJoinParamsFromUrl } from './src/ui/LiveLobbyManager.js';
 import { adoptSessionLicence, revalidateStoredLicense } from './src/ui/UnlockGate.js';
 import { initializePayShortcut } from './src/ui/PayShortcut.js';
+import { initializeExtraGamesPanel } from './src/ui/ExtraGamesPanel.js';
 import {
     handleGameStateUpdate,
     handleRoomUpdate,
@@ -159,6 +160,9 @@ function initializeApp() {
 
     // Initialize menu navigation
     initializeMenuNavigation();
+
+    // Extra Games window: sibling games + the shared support hub
+    initializeExtraGamesPanel();
 
     // Show dashboard pay/tip shortcut and settle any licence from checkout
     initializePaymentSurface();

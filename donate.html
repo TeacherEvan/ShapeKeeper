@@ -164,7 +164,7 @@
                 color: var(--gold);
             }
 
-            .paypal-donation,
+            .kofi-donation,
             .paystack-donation {
                 display: grid;
                 gap: 10px;
@@ -178,7 +178,7 @@
             }
 
             .paystack-donation h2,
-            .paypal-donation h2 {
+            .kofi-donation h2 {
                 margin: 0;
                 color: var(--ink);
                 font-size: 1rem;
@@ -190,13 +190,13 @@
                 gap: 10px;
             }
 
-            .paypal-donation label,
+            .kofi-donation label,
             .paystack-donation label {
                 color: var(--muted);
                 font-size: 0.85rem;
             }
 
-            .paypal-donation select,
+            .kofi-donation select,
             .paystack-donation select,
             .paystack-donation input {
                 width: 100%;
@@ -210,7 +210,7 @@
                 font: inherit;
             }
 
-            .paypal-donation .button[disabled],
+            .kofi-donation .button[disabled],
             .paystack-donation .button[disabled] {
                 opacity: 0.45;
                 cursor: not-allowed;
@@ -218,7 +218,7 @@
                 box-shadow: none;
             }
 
-            #paypalDonationStatus,
+            #kofiDonationStatus,
             #paystackDonationStatus {
                 margin: 0;
                 color: var(--tertiary);
@@ -236,11 +236,27 @@
                 margin: 22px auto 8px;
             }
 
-            .tip-platforms .paypal-donation,
+            .tip-platforms .kofi-donation,
             .tip-platforms .paystack-donation,
             .wise-donation {
                 margin: 0;
                 max-width: none;
+            }
+
+            .hub-attribution {
+                display: none;
+                margin: 0 auto 14px;
+                padding: 10px 14px;
+                max-width: 44ch;
+                border: 1px solid var(--line);
+                border-radius: 999px;
+                background: rgba(245, 183, 39, 0.08);
+                color: var(--ink);
+                font-size: 0.86rem;
+            }
+
+            .hub-attribution[data-visible='true'] {
+                display: block;
             }
 
             .wise-donation {
@@ -315,17 +331,24 @@
     </head>
     <body>
         <main class="shell">
-            <a class="back" href="/">← Back to ShapeKeeper</a>
+            <a class="back" id="donateBackLink" href="/">← Back to ShapeKeeper</a>
             <section class="card" aria-labelledby="donateTitle">
                 <div class="heart" aria-hidden="true">❤️</div>
                 <h1 id="donateTitle">Support ShapeKeeper</h1>
-                <p>
+                <p class="hub-attribution" id="hubAttribution" role="status" aria-live="polite">
+                    Thanks for supporting Teacher Evan's games.
+                </p>
+                <p data-shapekeeper-copy>
                     Levels <strong>1–19</strong> and online multiplayer are <strong>free to play</strong>.
                     You can also unlock levels 20–100 in <a class="wise-link" href="/checkout.html">checkout</a>.
                 </p>
-                <p>
+                <p data-shapekeeper-copy>
                     Voluntary support is optional. Supporting ShapeKeeper never grants gameplay
                     perks, extra points, or priority status.
+                </p>
+                <p data-hub-copy hidden>
+                    This is the shared tip page for all of Teacher Evan's free games. Every game
+                    stays free — tips never unlock levels, perks, or priority status.
                 </p>
 
                 <div class="tip-platforms">
@@ -368,24 +391,31 @@
                         </p>
                     </form>
 
-                    <form class="paypal-donation" id="paypalDonationForm" novalidate>
-                        <h2>Tip with PayPal (USD)</h2>
-                        <label for="paypalDonationAmount">
-                            Tip amount (USD)
-                            <select id="paypalDonationAmount" name="amount_usd">
-                                <option value="1.00">$1</option>
-                                <option value="3.00" selected>$3</option>
-                                <option value="5.00">$5</option>
-                                <option value="10.00">$10</option>
-                            </select>
-                        </label>
-                        <button class="button" id="paypalDonationButton" type="submit" disabled>
-                            Donate with PayPal
-                        </button>
-                        <p id="paypalDonationStatus" role="status" aria-live="polite">
-                            PayPal donations are not enabled yet. The game stays free either way.
+                    <section
+                        class="kofi-donation"
+                        id="kofiDonation"
+                        data-testid="kofi-donation"
+                        aria-labelledby="kofiDonationTitle"
+                    >
+                        <h2 id="kofiDonationTitle">Tip with Ko-fi (card or Ko-fi wallet)</h2>
+                        <p class="tip-note">
+                            Opens the Ko-fi page for E T in a new tab. Ko-fi handles the payment
+                            and the receipt — ShapeKeeper never sees your card details.
                         </p>
-                    </form>
+                        <a
+                            class="button"
+                            id="kofiDonationLink"
+                            data-testid="kofi-donation-link"
+                            href="https://ko-fi.com/et890601"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            Tip on Ko-fi
+                        </a>
+                        <p id="kofiDonationStatus" role="status" aria-live="polite">
+                            Voluntary tip via Ko-fi. Nothing is unlocked by tipping.
+                        </p>
+                    </section>
 
                     <section class="wise-donation" id="wiseDonation" aria-labelledby="wiseDonationTitle">
                         <h2 id="wiseDonationTitle">Wise tip (manual)</h2>
@@ -418,8 +448,8 @@
             </section>
         </main>
         <script src="/config.js"></script>
+        <script src="/scripts/donation-hub.js" defer></script>
         <script src="/scripts/donation-paystack.js" defer></script>
-        <script src="/scripts/donation-paypal.js" defer></script>
         <script src="/scripts/donation-wise.js" defer></script>
     </body>
 </html>

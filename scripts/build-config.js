@@ -9,7 +9,7 @@
  *
  * Optional env vars:
  *   CONVEX_URL             - override Convex deployment URL
- *   PAYPAL_DONATION_ENDPOINT - same-origin PayPal Orders v2 endpoint
+ *   KOFI_DONATION_URL - Ko-fi tip page (hosted checkout, new tab)
  *   WISE_DONATION_URL      - Wise tip link
  *   DONATION_URL           - donation page URL
  */
@@ -68,12 +68,8 @@ function main() {
         paywallEnabledOverride !== '' ? boolEnv('PAYWALL_ENABLED', paywallEnabled) : paywallEnabled;
 
     const convexUrl = getEnv('CONVEX_URL', 'https://precise-ladybug-504.convex.cloud');
-    // Empty env must NOT wipe the template default for the PayPal endpoint:
-    // the tip flow only needs PATH activation (the endpoint itself 503s until
-    // PAYPAL_CLIENT_ID/SECRET exist), so an unset env keeps the template value.
-    const paypalDonationEndpoint = getEnv('PAYPAL_DONATION_ENDPOINT');
-    const paypalDonationFinal = paypalDonationEndpoint || '/api/paypal/create-order';
     const wiseDonationUrl = getEnv('WISE_DONATION_URL', 'https://wise.com/pay/me/ewaldtb');
+    const kofiUrl = getEnv('KOFI_DONATION_URL', 'https://ko-fi.com/et890601');
     const donationUrl = getEnv('DONATION_URL', 'donate.html');
 
     // Replace hardcoded values with build-time injected values
@@ -113,16 +109,16 @@ function main() {
         () => `window.LICENSE_VALIDATE_URL = ${jsSingleQuoted(derivedLicenseValidateUrl)}`
     );
 
-    // PAYPAL_DONATION_ENDPOINT
-    content = content.replace(
-        /window\.PAYPAL_DONATION_ENDPOINT\s*=\s*['"][^'"]*['"]/,
-        () => `window.PAYPAL_DONATION_ENDPOINT = ${jsSingleQuoted(paypalDonationFinal)}`
-    );
-
     // WISE_DONATION_URL
     content = content.replace(
         /window\.WISE_DONATION_URL\s*=\s*['"][^'"]*['"]/,
         () => `window.WISE_DONATION_URL = ${jsSingleQuoted(wiseDonationUrl)}`
+    );
+
+    // KOFI_DONATION_URL
+    content = content.replace(
+        /window\.KOFI_DONATION_URL\s*=\s*['"][^'"]*['"]/,
+        () => `window.KOFI_DONATION_URL = ${jsSingleQuoted(kofiUrl)}`
     );
 
     // DONATION_URL
@@ -148,8 +144,8 @@ function main() {
     console.log(`   PAYSTACK_AMOUNT_KOBO: ${paystackAmountKobo}`);
     console.log(`   PAYWALL_ENABLED: ${paywallEnabledFinal}`);
     console.log(`   CONVEX_URL: ${convexUrl}`);
-    console.log(`   PAYPAL_DONATION_ENDPOINT: ${paypalDonationFinal ? 'SET' : 'empty'}`);
     console.log(`   WISE_DONATION_URL: ${wiseDonationUrl}`);
+    console.log(`   KOFI_DONATION_URL: ${kofiUrl}`);
     console.log(`   DONATION_URL: ${donationUrl}`);
 }
 

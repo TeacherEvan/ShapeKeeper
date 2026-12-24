@@ -42,6 +42,11 @@
         <!-- Preload critical CSS -->
         <link rel="stylesheet" href="styles.css" />
         <link rel="stylesheet" href="styles/unlock.css" />
+        <link rel="stylesheet" href="styles/extra-games.css" />
+
+        <!-- PWA: installable shell, cached by sw.js so local play works offline -->
+        <link rel="manifest" href="manifest.webmanifest" />
+        <script src="scripts/offline-register.js" defer></script>
 
         <!-- Display + mono faces for the blueprint identity -->
         <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -155,17 +160,17 @@
                             >
                                 LOCAL PLAY &middot; 2P &amp; TUTORIAL
                             </button>
-                            <a
+                            <button
+                                type="button"
                                 id="extraGamesBtn"
                                 class="menu-tertiary-btn menu-extra-games-btn"
                                 data-testid="extra-games-button"
-                                href="https://kiepie-quad-web.vercel.app"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                aria-label="Extra Games — Play Kiepie Quad in a new tab"
+                                aria-haspopup="dialog"
+                                aria-controls="extraGamesOverlay"
+                                aria-label="Extra Games — open the sibling games window"
                             >
                                 EXTRA GAMES
-                            </a>
+                            </button>
                         </div>
                         <button id="themeToggle" class="theme-toggle" aria-label="Switch to dark mode">
                             🌙
@@ -871,6 +876,56 @@
                         </button>
                     </div>
                     <p class="donation-prompt-note">No unlocks, no perks — just a tip jar.</p>
+                </div>
+            </div>
+
+            <!-- Extra Games window: sibling TeacherEvan games + the shared support hub -->
+            <div
+                id="extraGamesOverlay"
+                class="extra-games-overlay"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="extraGamesTitle"
+                aria-describedby="extraGamesSubtitle"
+                data-testid="extra-games-overlay"
+                hidden
+            >
+                <div class="extra-games-card">
+                    <div class="extra-games-header">
+                        <div>
+                            <h2 id="extraGamesTitle">Extra Games</h2>
+                            <p class="extra-games-subtitle" id="extraGamesSubtitle">
+                                More free games from Teacher Evan. Each opens in a new tab.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            id="extraGamesCloseBtn"
+                            class="extra-games-close"
+                            data-testid="extra-games-close-button"
+                            aria-label="Close Extra Games"
+                        >
+                            ✕
+                        </button>
+                    </div>
+                    <div
+                        id="extraGamesGrid"
+                        class="extra-games-grid"
+                        data-testid="extra-games-grid"
+                    ></div>
+                    <div class="extra-games-footer">
+                        <a
+                            id="extraGamesSupportLink"
+                            class="extra-games-support"
+                            data-testid="extra-games-support-link"
+                            href="donate.html?game=extra-games"
+                        >
+                            ❤️ Support the developer
+                        </a>
+                        <p class="extra-games-note">
+                            Voluntary tips only — no unlocks, no perks.
+                        </p>
+                    </div>
                 </div>
             </div>
 

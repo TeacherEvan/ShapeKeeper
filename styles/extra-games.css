@@ -1,0 +1,164 @@
+/* Extra Games panel — sibling TeacherEvan games + the shared support link. */
+
+.extra-games-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 330;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(10, 14, 26, 0.8);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
+.extra-games-overlay[hidden] {
+    display: none;
+}
+
+.extra-games-card {
+    width: min(560px, 100%);
+    max-height: min(88vh, 720px);
+    overflow-y: auto;
+    padding: 22px;
+    border-radius: 20px;
+    border: 1px solid var(--border-default);
+    background: var(--surface-layer-1);
+    box-shadow: var(--specular-top), var(--shadow-elevated);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.extra-games-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.extra-games-card h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.3rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-primary);
+}
+
+.extra-games-subtitle {
+    margin: 4px 0 0;
+    font-size: 0.86rem;
+    color: var(--text-secondary);
+}
+
+.extra-games-close {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    border: 1px solid var(--border-default);
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 1.05rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.extra-games-close:hover,
+.extra-games-close:focus-visible {
+    border-color: var(--extra-game-accent, var(--accent-gold, #f5b727));
+}
+
+.extra-games-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 10px;
+}
+
+.extra-game-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 40px 14px 14px;
+    min-height: 96px;
+    border-radius: 14px;
+    border: 1px solid var(--border-default);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text-primary);
+    text-decoration: none;
+    transition:
+        border-color 160ms ease,
+        transform 160ms ease,
+        background 160ms ease;
+}
+
+.extra-game-card:hover,
+.extra-game-card:focus-visible {
+    border-color: var(--extra-game-accent, #f5b727);
+    background: rgba(255, 255, 255, 0.06);
+    transform: translateY(-1px);
+}
+
+.extra-game-name {
+    font-family: var(--font-display);
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--extra-game-accent, #f5b727);
+}
+
+.extra-game-tagline {
+    font-size: 0.82rem;
+    line-height: 1.35;
+    color: var(--text-secondary);
+}
+
+.extra-game-arrow {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    font-size: 1rem;
+    color: var(--text-secondary);
+}
+
+.extra-games-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-top: 1px solid var(--border-default);
+    padding-top: 12px;
+}
+
+.extra-games-support {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid var(--border-default);
+    color: var(--text-primary);
+    font-size: 0.86rem;
+    text-decoration: none;
+}
+
+.extra-games-support:hover,
+.extra-games-support:focus-visible {
+    border-color: var(--accent-gold, #f5b727);
+}
+
+.extra-games-note {
+    margin: 0;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .extra-game-card {
+        transition: none;
+    }
+}
