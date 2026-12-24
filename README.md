@@ -29,6 +29,22 @@
 
 Zero build step required — pure ES Modules, Canvas 2D rendering, procedural Web Audio synthesis, and optional real-time Convex multiplayer for 2–6 players.
 
+## 📶 Offline Play
+
+ShapeKeeper installs as a PWA and plays local hot-seat with **no network** once you have
+opened it a single time online.
+
+- `sw.js` precaches the whole app shell at install (`index.html`, every ES module,
+  stylesheets, icons) and serves same-origin requests cache-first.
+- Navigation is network-first with a cached fallback, so a cold offline launch still boots
+  the menu.
+- `/api/*` and all non-GET requests bypass the cache — licence checks and payment
+  verification always hit the live service.
+- Online lobbies need a connection; when the backend is unreachable the menu still loads and
+  **Local Play · 2P & Tutorial** works, with the unlock/tip shortcut hidden rather than broken.
+- Bump `CACHE_VERSION` in `sw.js` whenever the precache list changes so returning players
+  pick up the new shell.
+
 ## 🖼️ Visual Showcase
 
 | Cosmic Void (Home) | Dawn Light (Home) |
