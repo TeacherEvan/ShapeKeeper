@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { deriveLicenceKey } from '../convex/derive.ts';
-import { LevelsProgress } from '../src/ui/LevelsProgress.js';
+import { FREE_LEVELS, LevelsProgress } from '../src/ui/LevelsProgress.js';
 import { LICENSE_STORAGE_KEY, revalidateStoredLicense } from '../src/ui/UnlockGate.js';
 
 function createRes() {
@@ -127,7 +127,7 @@ describe('Wave 2 payment & bridge regression gates', () => {
 
     it('LevelsProgress.setEntitled(false) persists revocation and UnlockGate ignores transient 503', async () => {
         LevelsProgress.setEntitled(true);
-        expect(LevelsProgress.getState().unlockedLevel).toBe(20);
+        expect(LevelsProgress.getState().unlockedLevel).toBe(FREE_LEVELS + 1);
         LevelsProgress.setEntitled(false);
         expect(LevelsProgress.getState().entitled).toBe(false);
 
