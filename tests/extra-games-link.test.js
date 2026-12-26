@@ -37,7 +37,7 @@ describe('main menu Extra Games window', () => {
         expect(support.getAttribute('href')).toBe(SUPPORT_HUB_URL);
     });
 
-    it('lists Kiepie Quad plus the four sibling games, each opening securely in a new tab', () => {
+    it('lists Kiepie Quad plus the sibling games, each opening securely in a new tab', () => {
         const ids = EXTRA_GAMES.map((g) => g.id);
         expect(ids).toEqual([
             'kiepie-quad',
@@ -45,6 +45,7 @@ describe('main menu Extra Games window', () => {
             'phonics-fun',
             'moms-dragonfly',
             'ppf-quizbuddy',
+            'mathmaster',
         ]);
         for (const game of EXTRA_GAMES) {
             expect(game.url.startsWith('https://')).toBe(true);
@@ -53,6 +54,9 @@ describe('main menu Extra Games window', () => {
         }
         expect(EXTRA_GAMES.find((g) => g.id === 'kiepie-quad').url).toBe(
             'https://kiepie-quad-web.vercel.app'
+        );
+        expect(EXTRA_GAMES.find((g) => g.id === 'mathmaster').url).toBe(
+            'https://math-master-html.vercel.app'
         );
     });
 

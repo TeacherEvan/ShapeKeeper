@@ -23,6 +23,8 @@
         momsddragonfly: { label: "Mom's Dragonfly", url: 'https://mom-s-dragonfly.vercel.app' },
         quizbuddy: { label: 'PPF QuizBuddy', url: 'https://quiz-buddy-pp-ftense.vercel.app' },
         'ppf-quizbuddy': { label: 'PPF QuizBuddy', url: 'https://quiz-buddy-pp-ftense.vercel.app' },
+        mathmaster: { label: 'Math Master', url: 'https://math-master-html.vercel.app' },
+        mathmasterhtml: { label: 'Math Master', url: 'https://math-master-html.vercel.app' },
         'extra-games': { label: 'Extra Games', url: '/' },
     };
 

@@ -31,6 +31,7 @@ describe('donation hub attribution', () => {
             'https://phonics-fun-theta.vercel.app',
             'https://mom-s-dragonfly.vercel.app',
             'https://quiz-buddy-pp-ftense.vercel.app',
+            'https://math-master-html.vercel.app',
         ]) {
             expect(HUB).toContain(host);
         }
