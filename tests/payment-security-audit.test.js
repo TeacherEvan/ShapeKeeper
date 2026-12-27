@@ -1312,19 +1312,23 @@ describe('Payment security audit regressions', () => {
             );
             expect(blockedKey.statusCode).toBe(429);
 
-            // logger redacts signature and cookie while preserving hasSignature
+            // logger redacts signature and cookie while preserving diagnostic fields
             const logSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
             const { logger } = await import('../api/_lib/logger.js');
             logger.info('redaction probe', {
                 signature: 'deadbeef',
                 cookie: 'session=secret',
                 hasSignature: true,
+                signatureLength: 64,
+                signatureMatch: false,
             });
             expect(logSpy).toHaveBeenCalledTimes(1);
             const emitted = JSON.parse(logSpy.mock.calls[0][0]);
             expect(emitted.signature).toBe('[REDACTED]');
             expect(emitted.cookie).toBe('[REDACTED]');
             expect(emitted.hasSignature).toBe(true);
+            expect(emitted.signatureLength).toBe(64);
+            expect(emitted.signatureMatch).toBe(false);
         } finally {
             vi.unstubAllGlobals();
             if (prevSkOrigin === undefined) delete process.env.SHAPEKEEPER_SITE_ORIGIN;
@@ -1846,5 +1850,25 @@ describe('Payment security audit regressions', () => {
         } finally {
             process.env = prevEnv;
         }
+    });
+
+    it('Finding 8: api/license/validate parses raw JSON string bodies with mixed-case Content-Type', async () => {
+        vi.resetModules();
+        const { default: validateHandler } = await import('../api/license/validate.js');
+        const res = createRes();
+        await validateHandler(
+            {
+                method: 'POST',
+                headers: {
+                    origin: 'https://shape-keeper.vercel.app',
+                    'content-type': 'Application/JSON; charset=utf-8',
+                    'x-real-ip': '203.0.113.181',
+                },
+                body: '{"license_key":"SK-ABCD-EFGH-JKLM-NPQR"}',
+            },
+            res
+        );
+        expect(res.statusCode).toBe(200);
+        expect(res.body.valid).toBe(false);
     });
 });

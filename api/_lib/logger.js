@@ -7,7 +7,13 @@ const LOG_LEVELS = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
 const currentLevel = LOG_LEVELS[process.env.LOG_LEVEL?.toUpperCase()] ?? LOG_LEVELS.INFO;
 
 const SENSITIVE_KEY_RE = /secret|token|password|authorization|key$|email|signature|cookie/i;
-const PRESERVED_KEYS = new Set(['keyHash', 'hasSignature', 'alertType']);
+const PRESERVED_KEYS = new Set([
+    'keyHash',
+    'hasSignature',
+    'signatureLength',
+    'signatureMatch',
+    'alertType',
+]);
 
 function redactMeta(meta, seen = new WeakSet()) {
     if (!meta || typeof meta !== 'object') return {};

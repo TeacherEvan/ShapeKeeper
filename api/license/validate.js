@@ -44,7 +44,7 @@ export default async function handler(req, res) {
     try {
         let rawKey;
         if (typeof req.body === 'string') {
-            const contentType = String(req.headers?.['content-type'] || '');
+            const contentType = String(req.headers?.['content-type'] || '').toLowerCase();
             if (contentType.includes('application/json')) {
                 const parsed = JSON.parse(req.body);
                 rawKey = parsed?.license_key;

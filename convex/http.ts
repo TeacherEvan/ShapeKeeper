@@ -193,7 +193,7 @@ export async function validateLicenseHandler(ctx: any, request: Request): Promis
         if (body.length > MAX_VERIFY_BODY_BYTES) {
             return json({ valid: false, reason: 'Request too large' }, 413, origin);
         }
-        const contentType = request.headers.get('content-type') ?? '';
+        const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
         if (contentType.includes('application/json')) {
             const parsed = JSON.parse(body);
             key = typeof parsed.license_key === 'string' ? parsed.license_key.trim() : '';
