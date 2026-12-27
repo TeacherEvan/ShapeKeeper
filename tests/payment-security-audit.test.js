@@ -1323,4 +1323,48 @@ describe('Payment security audit regressions', () => {
             else process.env.PAYSTACK_CURRENCY = prevCurrency;
         }
     });
+
+    it('Finding 1: bridgeRecordLicenceHandler rejects omitted, null, string, and float amountKobo with 400', async () => {
+        const prevSecret = process.env.PAYSTACK_SECRET_KEY;
+        const prevBridge = process.env.BRIDGE_TOKEN;
+        const prevAmount = process.env.PAYSTACK_AMOUNT_KOBO;
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + '1'.repeat(40);
+        process.env.BRIDGE_TOKEN = 'b'.repeat(40);
+        process.env.PAYSTACK_AMOUNT_KOBO = '1800';
+        try {
+            vi.resetModules();
+            const { bridgeRecordLicenceHandler } = await import('../convex/http.ts');
+            const runMutation = vi.fn(async () => ({ created: true, status: 'active' }));
+            const payloads = [
+                { reference: 'SK-omit_amt_1' },
+                { reference: 'SK-null_amt_1', amountKobo: null },
+                { reference: 'SK-str_amt_1', amountKobo: '1800' },
+                { reference: 'SK-str_amt_2', amountKobo: '500' },
+                { reference: 'SK-flt_amt_1', amountKobo: 1799.6 },
+                { reference: 'SK-flt_amt_2', amountKobo: 1800.4 },
+            ];
+            for (const payload of payloads) {
+                const res = await bridgeRecordLicenceHandler(
+                    { runMutation },
+                    new Request('https://example.convex.site/bridge/record-licence', {
+                        method: 'POST',
+                        headers: {
+                            'content-type': 'application/json',
+                            'x-bridge-token': 'b'.repeat(40),
+                        },
+                        body: JSON.stringify(payload),
+                    })
+                );
+                expect(res.status).toBe(400);
+            }
+            expect(runMutation).not.toHaveBeenCalled();
+        } finally {
+            if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+            else process.env.PAYSTACK_SECRET_KEY = prevSecret;
+            if (prevBridge === undefined) delete process.env.BRIDGE_TOKEN;
+            else process.env.BRIDGE_TOKEN = prevBridge;
+            if (prevAmount === undefined) delete process.env.PAYSTACK_AMOUNT_KOBO;
+            else process.env.PAYSTACK_AMOUNT_KOBO = prevAmount;
+        }
+    });
 });

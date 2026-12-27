@@ -521,7 +521,7 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
 
     try {
         let reference = '';
-        let amountKobo: number | null = null;
+        let rawAmountKobo: unknown;
         try {
             const raw = await request.text();
             if (raw.length > MAX_VERIFY_BODY_BYTES) {
@@ -529,9 +529,7 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
             }
             const body = JSON.parse(raw);
             reference = typeof body.reference === 'string' ? body.reference.trim() : '';
-            if (typeof body.amountKobo === 'number' && Number.isFinite(body.amountKobo)) {
-                amountKobo = Math.min(Math.max(Math.round(body.amountKobo), 0), 10_000_000);
-            }
+            rawAmountKobo = body.amountKobo;
         } catch {
             return json({ ok: false, reason: 'Malformed request' }, 400, origin);
         }
@@ -553,7 +551,11 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
         if (expectedKobo === null) {
             return json({ ok: false, reason: 'Payments misconfigured' }, 503, origin);
         }
-        if (amountKobo !== null && amountKobo !== expectedKobo) {
+        if (
+            typeof rawAmountKobo !== 'number' ||
+            !Number.isInteger(rawAmountKobo) ||
+            rawAmountKobo !== expectedKobo
+        ) {
             return json({ ok: false, reason: 'Payment amount mismatch' }, 400, origin);
         }
 
@@ -565,7 +567,7 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
         const r = (await ctx.runMutation(internal.licences.issue, {
             keyHash,
             reference,
-            amountKobo: amountKobo ?? expectedKobo,
+            amountKobo: rawAmountKobo,
         })) as { refunded?: boolean; created?: boolean; status?: string } | null;
 
         if (r?.refunded) {
