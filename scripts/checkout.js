@@ -12,6 +12,8 @@
 
 const REF_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const REF_SHAPE = /^[A-Za-z0-9_-]{6,64}$/;
+const TIP_REF_PREFIX = /^SKTIP-/i;
+const FOREIGN_REF_PREFIX = /^kp-/i;
 
 function generateReference() {
     if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
@@ -81,6 +83,7 @@ function initPaystack() {
     const msg = document.getElementById('msg');
     const btn = document.getElementById('pay');
     const keyDisplay = document.getElementById('keyDisplay');
+    if (!msg || !btn || !keyDisplay) return;
 
     const publicKey = window.PAYSTACK_PUBLIC_KEY || '';
     const verifyUrl = window.PAYSTACK_VERIFY_URL || '';
@@ -97,21 +100,103 @@ function initPaystack() {
         return EMAIL_RE.test(value) ? value : '';
     }
 
-    if (!publicKey) {
-        msg.textContent = 'Payments are not configured yet. Please check back later.';
+    function checkRedirectReference() {
+        if (!isSafeVerifyUrl(verifyUrl)) return false;
+        let reference = '';
+        try {
+            const urlParams = new URLSearchParams(window.location.search);
+            reference = (urlParams.get('reference') || urlParams.get('trxref') || '').trim();
+        } catch {
+            return false;
+        }
+        if (!reference) return false;
+
+        if (
+            !REF_SHAPE.test(reference) ||
+            TIP_REF_PREFIX.test(reference) ||
+            FOREIGN_REF_PREFIX.test(reference)
+        ) {
+            paymentStatusLocked = true;
+            msg.textContent = 'Invalid payment reference in URL.';
+            return true;
+        }
+
+        try {
+            window.history.replaceState({}, document.title, window.location.pathname);
+        } catch {
+            // Ignore history restrictions.
+        }
+
+        verifying = true;
+        paymentStatusLocked = true;
         btn.disabled = true;
-        btn.textContent = 'Store not ready';
-        return;
+        msg.textContent = 'Checking payment…';
+        fetch(verifyUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal:
+                typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                    ? AbortSignal.timeout(15_000)
+                    : undefined,
+            body: JSON.stringify({ reference }),
+        })
+            .then(async (r) => {
+                const data = await r.json().catch(() => null);
+                return { ok: r.ok, data };
+            })
+            .then(({ ok, data }) => {
+                if (ok && data && data.ok && data.key) {
+                    presentVerifiedKey(data.key, reference, msg, keyDisplay);
+                } else {
+                    msg.textContent =
+                        (data && data.reason) ||
+                        'Payment not confirmed yet. It can take a few seconds. Reference: ' +
+                            reference;
+                }
+            })
+            .catch(() => {
+                msg.textContent = 'Could not check status yet. Reference: ' + reference;
+            })
+            .finally(() => {
+                verifying = false;
+                if (Boolean(window.PaystackPop) && btn.dataset.wired === 'true') {
+                    btn.disabled = false;
+                    btn.textContent = payLabel;
+                }
+            });
+        return true;
     }
 
     if (!isSafeVerifyUrl(verifyUrl)) {
+        if (!publicKey) {
+            msg.textContent = 'Payments are not configured yet. Please check back later.';
+            btn.disabled = true;
+            btn.textContent = 'Store not ready';
+            return;
+        }
         msg.textContent = 'Verification service missing. Payments are paused.';
         btn.disabled = true;
         return;
     }
 
+    // Run redirect verification BEFORE early-returning on !publicKey or loading
+    // Paystack so paused stores still deliver keys to returning 3DS buyers and
+    // verifying/paymentStatusLocked block inline.js onload from clobbering status.
+    const handledRedirect = checkRedirectReference();
+
+    if (!publicKey) {
+        btn.disabled = true;
+        btn.textContent = 'Store not ready';
+        if (!handledRedirect) {
+            msg.textContent = 'Payments are not configured yet. Please check back later.';
+        }
+        return;
+    }
+
     function wireButton() {
-        btn.disabled = false;
+        if (!verifying) {
+            btn.disabled = false;
+        }
         btn.textContent = payLabel;
         if (!paymentStatusLocked) {
             msg.textContent = '';
@@ -141,7 +226,7 @@ function initPaystack() {
                     ref: generateReference(),
                     metadata: {
                         product: 'shapekeeper-unlock',
-                        levels: '20-100',
+                        levels: '21-130',
                     },
                     // NB: Paystack's inline.js validator identifies functions with
                     // Object.prototype.toString — '[object Function]' — which async
@@ -203,8 +288,10 @@ function initPaystack() {
             keyDisplay.classList.remove('show');
         } finally {
             verifying = false;
-            btn.disabled = false;
-            btn.textContent = payLabel;
+            if (Boolean(window.PaystackPop) && btn.dataset.wired === 'true') {
+                btn.disabled = false;
+                btn.textContent = payLabel;
+            }
         }
     }
 
@@ -212,74 +299,29 @@ function initPaystack() {
     if (window.PaystackPop) {
         wireButton();
     } else {
-        msg.textContent = 'Loading payment gateway…';
+        btn.disabled = true;
+        if (!paymentStatusLocked) {
+            msg.textContent = 'Loading payment gateway…';
+        }
         const script = document.createElement('script');
         script.src = 'https://js.paystack.co/v1/inline.js';
         script.onload = wireButton;
         script.onerror = () => {
-            msg.textContent = 'Could not load payment gateway. Check your connection.';
+            if (!paymentStatusLocked) {
+                msg.textContent = 'Could not load payment gateway. Check your connection.';
+            }
             btn.disabled = true;
         };
         document.head.appendChild(script);
     }
 }
 
-// On return from Paystack (redirect flow): verify the reference in the URL.
-function checkRedirectReference() {
-    let reference = '';
-    try {
-        const urlParams = new URLSearchParams(window.location.search);
-        reference = (urlParams.get('reference') || urlParams.get('trxref') || '').trim();
-    } catch {
-        return;
-    }
-    if (!reference) return;
-
-    const msg = document.getElementById('msg');
-    const keyDisplay = document.getElementById('keyDisplay');
-    const verifyUrl = window.PAYSTACK_VERIFY_URL || '';
-    if (!msg || !keyDisplay || !isSafeVerifyUrl(verifyUrl)) return;
-    if (!REF_SHAPE.test(reference)) {
-        msg.textContent = 'Invalid payment reference in URL.';
-        return;
-    }
-
-    try {
-        window.history.replaceState({}, document.title, window.location.pathname);
-    } catch {
-        // Ignore history restrictions.
-    }
-
-    msg.textContent = 'Checking payment…';
-    fetch(verifyUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference }),
-    })
-        .then(async (r) => {
-            const data = await r.json().catch(() => null);
-            return { ok: r.ok, data };
-        })
-        .then(({ ok, data }) => {
-            if (ok && data && data.ok && data.key) {
-                presentVerifiedKey(data.key, reference, msg, keyDisplay);
-            } else {
-                msg.textContent =
-                    (data && data.reason) ||
-                    'Payment not confirmed yet. It can take a few seconds. Reference: ' + reference;
-            }
-        })
-        .catch(() => {
-            msg.textContent = 'Could not check status yet. Reference: ' + reference;
-        });
-}
+window.ShapeKeeperInitCheckout = initPaystack;
 
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
         initPaystack();
-        checkRedirectReference();
     });
 } else {
     initPaystack();
-    checkRedirectReference();
 }

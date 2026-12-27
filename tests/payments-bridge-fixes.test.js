@@ -3,28 +3,6 @@ import { deriveLicenceKey } from '../convex/derive.ts';
 import { FREE_LEVELS, LevelsProgress } from '../src/ui/LevelsProgress.js';
 import { LICENSE_STORAGE_KEY, revalidateStoredLicense } from '../src/ui/UnlockGate.js';
 
-function createRes() {
-    return {
-        statusCode: 200,
-        headers: {},
-        body: undefined,
-        setHeader(k, v) {
-            this.headers[k] = v;
-        },
-        status(code) {
-            this.statusCode = code;
-            return this;
-        },
-        json(payload) {
-            this.body = payload;
-            return this;
-        },
-        end() {
-            return this;
-        },
-    };
-}
-
 describe('Wave 2 payment & bridge regression gates', () => {
     const savedEnv = { ...process.env };
 
@@ -96,6 +74,7 @@ describe('Wave 2 payment & bridge regression gates', () => {
                         status: 'success',
                         amount: 1800,
                         currency: 'ZAR',
+                        reference: ref,
                         customer: { email: 'x@y.com' },
                     },
                 }),

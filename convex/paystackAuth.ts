@@ -43,16 +43,60 @@ export function timingSafeHexEqual(a: string, b: string): boolean {
  * Amount alone is unsafe: 1800 subunits of a cheaper currency is not R18.
  * Everything comes from Paystack's API, never from the browser.
  */
-export function paymentMatchesOrder(
-    data: { status?: unknown; amount?: unknown; currency?: unknown } | null | undefined,
-    expectedKobo: number,
-    expectedCurrency: string
+export function isForeignAppReference(ref: unknown): boolean {
+    return typeof ref === 'string' && /^kp-/i.test(ref.trim());
+}
+
+export function isNonUnlockMetadata(
+    data: { metadata?: unknown } | null | undefined
 ): boolean {
-    return (
-        data?.status === 'success' &&
-        Number(data.amount) === expectedKobo &&
-        String(data.currency ?? '').toUpperCase() === expectedCurrency.toUpperCase()
-    );
+    let meta = data?.metadata;
+    if (typeof meta === 'string') {
+        const trimmed = meta.trim();
+        if (!trimmed) return false;
+        try {
+            meta = JSON.parse(trimmed);
+        } catch {
+            return false;
+        }
+    }
+    if (!meta || typeof meta !== 'object') return false;
+    const record = meta as Record<string, unknown>;
+    if (record.kind === 'voluntary-tip' || record.product === 'shapekeeper-tip') return true;
+    if (
+        typeof record.app === 'string' &&
+        record.app.trim() !== '' &&
+        record.app.trim().toLowerCase() !== 'shapekeeper'
+    ) {
+        return true;
+    }
+    return false;
+}
+
+export function paymentMatchesOrder(
+    data:
+        | { status?: unknown; amount?: unknown; currency?: unknown; reference?: unknown }
+        | null
+        | undefined,
+    expectedKobo: number,
+    expectedCurrency: string,
+    expectedReference?: string
+): boolean {
+    if (
+        !(
+            data?.status === 'success' &&
+            Number(data.amount) === expectedKobo &&
+            String(data.currency ?? '').toUpperCase() === expectedCurrency.toUpperCase()
+        )
+    ) {
+        return false;
+    }
+    if (typeof expectedReference === 'string' && expectedReference.length > 0) {
+        if (typeof data.reference !== 'string' || data.reference.trim() !== expectedReference) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // URL-safe base64 alphabet (64 symbols, so an 8-bit byte maps uniformly).

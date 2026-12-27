@@ -42,7 +42,18 @@ export default async function handler(req, res) {
 
     let key = '';
     try {
-        const rawKey = req.body?.license_key;
+        let rawKey;
+        if (typeof req.body === 'string') {
+            const contentType = String(req.headers?.['content-type'] || '').toLowerCase();
+            if (contentType.includes('application/json')) {
+                const parsed = JSON.parse(req.body);
+                rawKey = parsed?.license_key;
+            } else {
+                rawKey = new URLSearchParams(req.body).get('license_key');
+            }
+        } else {
+            rawKey = req.body?.license_key;
+        }
         key = typeof rawKey === 'string' ? rawKey.trim() : '';
     } catch {
         return res.status(400).json({ valid: false, reason: 'Malformed request' });
@@ -50,6 +61,27 @@ export default async function handler(req, res) {
 
     if (!LICENSE_KEY_SHAPE.test(key)) {
         return res.status(400).json({ valid: false, reason: 'Enter the key from your receipt' });
+    }
+
+    // Per-key and global backstops run after shape validation so junk input
+    // cannot exhaust shared validation quota.
+    const keyLimit = checkRateLimit(key, 20, 60_000, 'license-validate-key');
+    if (!keyLimit.allowed) {
+        setRateLimitHeaders(res, 20, keyLimit);
+        return res.status(429).json({
+            valid: false,
+            reason: 'Too many requests. Try again later.',
+            rateLimit: keyLimit,
+        });
+    }
+    const globalLimit = checkRateLimit('global', 240, 60_000, 'license-validate-global');
+    if (!globalLimit.allowed) {
+        setRateLimitHeaders(res, 240, globalLimit);
+        return res.status(429).json({
+            valid: false,
+            reason: 'Too many requests. Try again later.',
+            rateLimit: globalLimit,
+        });
     }
 
     const licence = await getLicenceByKey(key);

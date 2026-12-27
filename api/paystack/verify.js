@@ -4,13 +4,18 @@
 // Returns: { ok: boolean, key?: string, created?: boolean, reason?: string, rateLimit?: object }
 
 import {
+    getReferenceStatus,
     mintLicence,
+    markRefunded,
+    markRevoked,
+    revokeByReference,
     paymentMatchesOrder,
     checkRateLimit,
     persistBridge,
     getExpectedKobo,
     getExpectedCurrency,
 } from '../_lib/license-store.js';
+import { isForeignAppReference, isNonUnlockMetadata } from '../_lib/payment.js';
 import {
     applySecurityHeaders,
     applyCors,
@@ -81,6 +86,11 @@ export default async function handler(req, res) {
                 .status(400)
                 .json({ ok: false, reason: 'Tip references cannot unlock levels' });
         }
+        if (isForeignAppReference(reference)) {
+            return res
+                .status(400)
+                .json({ ok: false, reason: 'Cross-app references cannot unlock ShapeKeeper' });
+        }
     }
 
     const rawSecret = process.env.PAYSTACK_SECRET_KEY;
@@ -91,9 +101,46 @@ export default async function handler(req, res) {
     }
     const secret = rawSecret.trim();
 
+    const bridgeUrlConfigured = Boolean(process.env.CONVEX_BRIDGE_URL?.trim());
+    const bridgeTokenValid = (process.env.CONVEX_BRIDGE_TOKEN?.trim() || '').length >= 32;
+    if (
+        !isTip &&
+        process.env.VERCEL_ENV === 'production' &&
+        (!bridgeUrlConfigured || !bridgeTokenValid)
+    ) {
+        return res
+            .status(503)
+            .json({ ok: false, reason: 'Payments misconfigured - durable ledger unavailable' });
+    }
+
+    // Per-reference and global backstops run after shape/config checks so
+    // malformed traffic cannot exhaust the shared Paystack budget.
+    const refLimit = checkRateLimit(reference, 10, 60_000, 'paystack-verify-ref');
+    if (!refLimit.allowed) {
+        setRateLimitHeaders(res, 10, refLimit);
+        return res.status(429).json({
+            ok: false,
+            reason: 'Too many requests. Try again later.',
+            rateLimit: refLimit,
+        });
+    }
+    const globalLimit = checkRateLimit('global', 120, 60_000, 'paystack-verify-global');
+    if (!globalLimit.allowed) {
+        setRateLimitHeaders(res, 120, globalLimit);
+        return res.status(429).json({
+            ok: false,
+            reason: 'Too many requests. Try again later.',
+            rateLimit: globalLimit,
+        });
+    }
+
     try {
         const response = await fetch(`${PAYSTACK_API}${encodeURIComponent(reference)}`, {
-            headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
+            headers: {
+                Authorization: `Bearer ${secret}`,
+                Accept: 'application/json',
+                'User-Agent': 'Mozilla/5.0 (compatible; ShapeKeeper/1.0)',
+            },
             redirect: 'error',
             signal: AbortSignal.timeout(10_000),
         });
@@ -115,7 +162,7 @@ export default async function handler(req, res) {
                       : -1;
             if (
                 matchedAmount < 0 ||
-                !paymentMatchesOrder(data, matchedAmount, getExpectedCurrency())
+                !paymentMatchesOrder(data, matchedAmount, getExpectedCurrency(), reference)
             ) {
                 return res
                     .status(402)
@@ -130,33 +177,55 @@ export default async function handler(req, res) {
             });
         }
 
-        if (!paymentMatchesOrder(data, expectedKobo, getExpectedCurrency())) {
+        if (
+            isNonUnlockMetadata(data) ||
+            !paymentMatchesOrder(data, expectedKobo, getExpectedCurrency(), reference)
+        ) {
             return res.status(402).json({ ok: false, reason: 'Payment did not match the order' });
         }
 
         const amount = Number(data.amount);
-        const minted = await mintLicence(reference, undefined, amount);
-
-        if (minted.status === 'revoked' || minted.status === 'refunded') {
+        const localStatus = await getReferenceStatus(reference);
+        if (localStatus === 'revoked' || localStatus === 'refunded') {
             const reason =
-                minted.status === 'refunded'
+                localStatus === 'refunded'
                     ? 'This payment was refunded. Contact support.'
                     : 'This licence was revoked. Contact support.';
             return res.status(402).json({ ok: false, reason });
         }
 
-        // Mirror into the Convex durable ledger BEFORE answering the buyer, so
-        // the licence exists server-side even if this instance evaporates a
-        // millisecond later. Retry once on transient failure; if CONVEX_BRIDGE_URL
-        // is configured and durable persistence still fails, fail closed (502)
-        // so the buyer is never handed a key Convex immediately rejects.
+        // Mirror into the Convex durable ledger BEFORE writing an active local
+        // cache entry or answering the buyer, so a failed/revoked bridge verdict
+        // never leaves an active record in KV/memory. Definitive 402/revoked/
+        // refunded verdicts are never retried.
+        const isInactiveVerdict = (b) =>
+            b?.status === 402 || b?.licenceStatus === 'refunded' || b?.licenceStatus === 'revoked';
+        const handleInactiveBridge = async (b) => {
+            if (b?.licenceStatus === 'refunded' || /refund/i.test(b?.reason || '')) {
+                await markRefunded(reference);
+                await revokeByReference(reference);
+                return res
+                    .status(402)
+                    .json({ ok: false, reason: 'This payment was refunded. Contact support.' });
+            }
+            await markRevoked(reference, 'revoked');
+            return res
+                .status(402)
+                .json({ ok: false, reason: 'This licence was revoked. Contact support.' });
+        };
+
         let bridge = await persistBridge(reference, amount);
-        const bridgeConfigured = Boolean(process.env.CONVEX_BRIDGE_URL?.trim());
-        if (!bridge?.bridged && bridgeConfigured) {
+        if (isInactiveVerdict(bridge)) {
+            return await handleInactiveBridge(bridge);
+        }
+        if (!bridge?.bridged && bridgeUrlConfigured) {
             bridge = await persistBridge(reference, amount);
+            if (isInactiveVerdict(bridge)) {
+                return await handleInactiveBridge(bridge);
+            }
         }
         if (!bridge?.bridged) {
-            if (bridgeConfigured) {
+            if (bridgeUrlConfigured) {
                 logger.error('Bridge persist failed after retry', { reference, bridge });
                 return res.status(502).json({
                     ok: false,
@@ -170,6 +239,15 @@ export default async function handler(req, res) {
                 reference,
                 bridge,
             });
+        }
+
+        const minted = await mintLicence(reference, undefined, amount);
+        if (minted.status === 'revoked' || minted.status === 'refunded') {
+            const reason =
+                minted.status === 'refunded'
+                    ? 'This payment was refunded. Contact support.'
+                    : 'This licence was revoked. Contact support.';
+            return res.status(402).json({ ok: false, reason });
         }
 
         return res.status(200).json({ ok: true, key: minted.key, created: minted.created });

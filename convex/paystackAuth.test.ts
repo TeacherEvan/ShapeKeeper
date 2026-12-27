@@ -3,6 +3,7 @@ import {
     ALLOWED_ORIGINS,
     generateReference,
     isAllowedOrigin,
+    isNonUnlockMetadata,
     paymentMatchesOrder,
     timingSafeHexEqual,
 } from './paystackAuth';
@@ -103,5 +104,47 @@ describe('paystackAuth - authoritative order check', () => {
         ).toBe(false);
         expect(paymentMatchesOrder(null, 1800, 'ZAR')).toBe(false);
         expect(paymentMatchesOrder(undefined, 1800, 'ZAR')).toBe(false);
+    });
+
+    it('rejects mismatched data.reference when expectedReference is supplied', () => {
+        expect(
+            paymentMatchesOrder(
+                { status: 'success', amount: 1800, currency: 'ZAR', reference: 'SK-ABC123' },
+                1800,
+                'ZAR',
+                'SK-ABC123'
+            )
+        ).toBe(true);
+        expect(
+            paymentMatchesOrder(
+                { status: 'success', amount: 1800, currency: 'ZAR', reference: 'SK-ABC123' },
+                1800,
+                'ZAR',
+                'sk-abc123'
+            )
+        ).toBe(false);
+    });
+
+    it('fails closed when expectedReference is supplied and data.reference is missing, null, empty, or non-string', () => {
+        for (const badRef of [undefined, null, '', 12345]) {
+            expect(
+                paymentMatchesOrder(
+                    { status: 'success', amount: 1800, currency: 'ZAR', reference: badRef },
+                    1800,
+                    'ZAR',
+                    'SK-ABC123'
+                )
+            ).toBe(false);
+        }
+    });
+
+    it('parses stringified JSON metadata in isNonUnlockMetadata', () => {
+        expect(isNonUnlockMetadata({ metadata: '{"kind":"voluntary-tip"}' })).toBe(true);
+        expect(isNonUnlockMetadata({ metadata: '{"product":"shapekeeper-tip"}' })).toBe(true);
+        expect(isNonUnlockMetadata({ metadata: '{"app":"kiepie-quad"}' })).toBe(true);
+        expect(isNonUnlockMetadata({ metadata: '' })).toBe(false);
+        expect(isNonUnlockMetadata({ metadata: '{"product":"shapekeeper-unlock"}' })).toBe(false);
+        expect(isNonUnlockMetadata({ metadata: '{"app":"shapekeeper"}' })).toBe(false);
+        expect(isNonUnlockMetadata({ metadata: 'not-json' })).toBe(false);
     });
 });

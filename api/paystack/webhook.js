@@ -34,6 +34,20 @@ const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 const HEX_128 = /^[0-9a-f]{128}$/i;
 const REF_SHAPE = /^[A-Za-z0-9_-]{6,64}$/;
 const TIP_REF_PREFIX = /^SKTIP-/i;
+const FOREIGN_REF_PREFIX = /^kp-/i;
+
+function extractWebhookReference(eventType, data) {
+    if (!data || typeof data !== 'object') return '';
+    const nested =
+        data.transaction && typeof data.transaction === 'object' ? data.transaction.reference : '';
+    if (eventType === 'refund.processed' || eventType === 'refund.success') {
+        return data.transaction_reference || nested || data.reference || '';
+    }
+    if (typeof eventType === 'string' && eventType.startsWith('charge.dispute.')) {
+        return nested || data.transaction_reference || data.reference || '';
+    }
+    return data.reference || nested || '';
+}
 
 function hasUsablePaystackSecret(value) {
     const trimmed = typeof value === 'string' ? value.trim() : '';
@@ -146,12 +160,14 @@ export default async function handler(req, res) {
     });
 
     try {
-        const rawRef =
-            eventType === 'refund.processed'
-                ? data.transaction_reference || data.reference
-                : data.reference;
+        const rawRef = extractWebhookReference(eventType, data);
         const reference =
             typeof rawRef === 'string' && REF_SHAPE.test(rawRef.trim()) ? rawRef.trim() : '';
+
+        if (reference && FOREIGN_REF_PREFIX.test(reference)) {
+            logger.info('Cross-app reference ignored', { requestId, event: eventType, reference });
+            return res.status(200).json({ received: true });
+        }
 
         switch (eventType) {
             case 'charge.success': {
@@ -165,7 +181,23 @@ export default async function handler(req, res) {
             }
 
             case 'charge.refunded':
-            case 'refund.processed': {
+            case 'refund.processed':
+            case 'refund.success':
+            case 'charge.dispute.create':
+            case 'charge.dispute.resolve': {
+                if (
+                    eventType === 'charge.dispute.resolve' &&
+                    String(data?.resolution || '')
+                        .trim()
+                        .toLowerCase() === 'declined'
+                ) {
+                    logger.info('Dispute resolved in merchant favour (no revocation)', {
+                        requestId,
+                        event: eventType,
+                        reference: reference || undefined,
+                    });
+                    break;
+                }
                 // Voluntary tips never mint licences, so tip refunds must not write
                 // licence tombstones or trigger bridge revokes.
                 if (reference && TIP_REF_PREFIX.test(reference)) {
@@ -182,8 +214,24 @@ export default async function handler(req, res) {
                 if (reference) {
                     await markRefunded(reference);
                     await revokeByReference(reference);
+                    const bridgeUrlConfigured = Boolean(process.env.CONVEX_BRIDGE_URL?.trim());
+                    const bridgeTokenValid =
+                        (process.env.CONVEX_BRIDGE_TOKEN?.trim() || '').length >= 32;
+                    if (
+                        process.env.VERCEL_ENV === 'production' &&
+                        (!bridgeUrlConfigured || !bridgeTokenValid)
+                    ) {
+                        logger.error(
+                            'Durable revoke bridge not configured in production — returning 503 for Paystack retry',
+                            { requestId, reference }
+                        );
+                        return res.status(503).json({
+                            received: false,
+                            error: 'Durable revoke bridge not configured',
+                        });
+                    }
                     const bridge = await persistBridgeRevoke(reference);
-                    if (Boolean(process.env.CONVEX_BRIDGE_URL?.trim()) && !bridge?.bridged) {
+                    if (bridgeUrlConfigured && !bridge?.bridged) {
                         logger.error('Bridge revoke failed — returning 502 for Paystack retry', {
                             requestId,
                             reference,

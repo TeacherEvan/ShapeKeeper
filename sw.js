@@ -19,7 +19,7 @@
  */
 'use strict';
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const SHELL_CACHE = `shapekeeper-shell-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `shapekeeper-runtime-${CACHE_VERSION}`;
 const CONVEX_BUNDLE_URL = 'https://unpkg.com/convex@1.42.3/dist/browser.bundle.js';
@@ -185,8 +185,18 @@ self.addEventListener('activate', (event) => {
 });
 
 function isCacheableSameOrigin(url) {
-    // Payment, licence and webhook routes are always live.
-    return !url.pathname.startsWith('/api/');
+    // Payment, licence, webhook and checkout redirect routes are always live.
+    if (
+        url.pathname.startsWith('/api/') ||
+        url.pathname === '/checkout.html' ||
+        url.pathname === '/donate.html'
+    ) {
+        return false;
+    }
+    if (url.searchParams.has('reference') || url.searchParams.has('trxref')) {
+        return false;
+    }
+    return true;
 }
 
 async function cacheFirst(request) {

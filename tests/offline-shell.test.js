@@ -2,7 +2,8 @@
 // network. These pins keep the service worker, manifest and registration honest.
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import vm from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
 
 const read = (p) => fs.readFileSync(path.resolve(process.cwd(), p), 'utf8');
 const SW = read('sw.js');
@@ -76,10 +77,75 @@ describe('PWA manifest and registration', () => {
 
     it('registration never blocks the game if the worker cannot register', () => {
         const reg = read('scripts/offline-register.js');
-        expect(reg).toContain("navigator.serviceWorker");
+        expect(reg).toContain('navigator.serviceWorker');
         expect(reg).toContain(".register('/sw.js'");
         expect(reg).toContain('catch');
         expect(reg).toContain('ShapeKeeperOffline');
+    });
+
+    it('P2-2: excludes payment pages and Paystack redirect query strings from SW caching', () => {
+        const listeners = {};
+        const origin = 'https://shape-keeper.vercel.app';
+        const sandbox = {
+            URL,
+            Response,
+            fetch: vi.fn(async () => new Response('ok', { status: 200 })),
+            caches: {
+                open: vi.fn(async () => ({
+                    match: vi.fn(async () => undefined),
+                    put: vi.fn(async () => undefined),
+                })),
+                keys: vi.fn(async () => []),
+                delete: vi.fn(async () => true),
+            },
+            self: {
+                location: { origin },
+                addEventListener(type, fn) {
+                    listeners[type] = fn;
+                },
+                skipWaiting: vi.fn(),
+                clients: { claim: vi.fn(async () => undefined) },
+            },
+        };
+        vm.runInNewContext(SW, sandbox);
+
+        for (const bypassed of [
+            `${origin}/api/paystack/verify`,
+            `${origin}/api/license/validate`,
+            `${origin}/checkout.html`,
+            `${origin}/donate.html`,
+            `${origin}/?reference=SK-abc123`,
+            `${origin}/?trxref=SK-abc123`,
+            `${origin}/index.html?reference=SK-abc123`,
+        ]) {
+            expect(sandbox.isCacheableSameOrigin(new URL(bypassed))).toBe(false);
+        }
+
+        for (const cached of [
+            `${origin}/`,
+            `${origin}/index.html`,
+            `${origin}/game.js`,
+            `${origin}/?join=LOBBY`,
+        ]) {
+            expect(sandbox.isCacheableSameOrigin(new URL(cached))).toBe(true);
+        }
+
+        for (const bypassed of [
+            `${origin}/checkout.html`,
+            `${origin}/?reference=SK-abc123`,
+            `${origin}/api/paystack/verify`,
+        ]) {
+            const respondWith = vi.fn();
+            listeners.fetch({ request: { method: 'GET', url: bypassed }, respondWith });
+            expect(respondWith).not.toHaveBeenCalled();
+        }
+
+        const gameRespondWith = vi.fn();
+        listeners.fetch({
+            request: { method: 'GET', url: `${origin}/game.js`, mode: 'cors' },
+            respondWith: gameRespondWith,
+        });
+        expect(gameRespondWith).toHaveBeenCalledTimes(1);
     });
 
     it('vercel.json keeps the CSP strict and still allows the same-origin worker', () => {

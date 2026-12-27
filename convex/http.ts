@@ -1,7 +1,13 @@
 import { httpRouter } from 'convex/server';
 import { httpAction } from './_generated/server';
 import { internal } from './_generated/api';
-import { isAllowedOrigin, paymentMatchesOrder, timingSafeHexEqual } from './paystackAuth';
+import {
+    isAllowedOrigin,
+    isForeignAppReference,
+    isNonUnlockMetadata,
+    paymentMatchesOrder,
+    timingSafeHexEqual,
+} from './paystackAuth';
 import { deriveLicenceKey } from './derive';
 
 const TIP_REF_PREFIX = /^SKTIP-/i;
@@ -187,7 +193,7 @@ export async function validateLicenseHandler(ctx: any, request: Request): Promis
         if (body.length > MAX_VERIFY_BODY_BYTES) {
             return json({ valid: false, reason: 'Request too large' }, 413, origin);
         }
-        const contentType = request.headers.get('content-type') ?? '';
+        const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
         if (contentType.includes('application/json')) {
             const parsed = JSON.parse(body);
             key = typeof parsed.license_key === 'string' ? parsed.license_key.trim() : '';
@@ -246,6 +252,13 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
     if (TIP_REF_PREFIX.test(reference)) {
         return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
     }
+    if (isForeignAppReference(reference)) {
+        return json(
+            { ok: false, reason: 'Cross-app references cannot unlock ShapeKeeper' },
+            400,
+            origin
+        );
+    }
 
     const limited = await consumePublicRateLimits(ctx, 'httpVerifyPayment', reference, origin, {
         ok: false,
@@ -267,7 +280,11 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
     const timeout = setTimeout(() => controller.abort(), 10000);
     try {
         const response = await fetch(`${PAYSTACK_API}${encodeURIComponent(reference)}`, {
-            headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
+            headers: {
+                Authorization: `Bearer ${secret}`,
+                Accept: 'application/json',
+                'User-Agent': 'Mozilla/5.0 (compatible; ShapeKeeper/1.0)',
+            },
             redirect: 'error',
             signal: controller.signal,
         });
@@ -286,8 +303,11 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
         clearTimeout(timeout);
     }
 
-    // Never trust the browser: status, amount AND currency come from Paystack's API.
-    if (!paymentMatchesOrder(data, expectedKobo, EXPECTED_CURRENCY())) {
+    // Never trust the browser: status, amount, currency AND reference come from Paystack's API.
+    if (
+        isNonUnlockMetadata(data) ||
+        !paymentMatchesOrder(data, expectedKobo, EXPECTED_CURRENCY(), reference)
+    ) {
         return json({ ok: false, reason: 'Payment did not match the order' }, 402, origin);
     }
 
@@ -356,12 +376,18 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
     }
 
     const data = event?.data;
+    const nestedRef =
+        data?.transaction && typeof data.transaction === 'object'
+            ? data.transaction.reference
+            : '';
     const rawRef =
-        event?.event === 'refund.processed'
-            ? data?.transaction_reference || data?.reference
-            : data?.reference;
+        event?.event === 'refund.processed' || event?.event === 'refund.success'
+            ? data?.transaction_reference || nestedRef || data?.reference
+            : typeof event?.event === 'string' && event.event.startsWith('charge.dispute.')
+              ? nestedRef || data?.transaction_reference || data?.reference
+              : data?.reference || nestedRef;
     const reference = typeof rawRef === 'string' ? rawRef.trim() : '';
-    if (!REF_SHAPE.test(reference)) {
+    if (!REF_SHAPE.test(reference) || isForeignAppReference(reference)) {
         return new Response('ok', {
             status: 200,
             headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
@@ -372,8 +398,9 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
     if (
         event.event === 'charge.success' &&
         !TIP_REF_PREFIX.test(reference) &&
+        !isNonUnlockMetadata(data) &&
         expectedKobo !== null &&
-        paymentMatchesOrder(data, expectedKobo, EXPECTED_CURRENCY())
+        paymentMatchesOrder(data, expectedKobo, EXPECTED_CURRENCY(), reference)
     ) {
         await mintLicence(
             ctx,
@@ -382,7 +409,14 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
             Number(data.amount)
         );
     } else if (
-        (event.event === 'charge.refunded' || event.event === 'refund.processed') &&
+        (event.event === 'charge.refunded' ||
+            event.event === 'refund.processed' ||
+            event.event === 'refund.success' ||
+            event.event === 'charge.dispute.create' ||
+            (event.event === 'charge.dispute.resolve' &&
+                String(data?.resolution ?? '')
+                    .trim()
+                    .toLowerCase() !== 'declined')) &&
         !TIP_REF_PREFIX.test(reference)
     ) {
         // Atomic tombstone + licence revocation inside one Convex mutation.
@@ -490,7 +524,7 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
 
     try {
         let reference = '';
-        let amountKobo: number | null = null;
+        let rawAmountKobo: unknown;
         try {
             const raw = await request.text();
             if (raw.length > MAX_VERIFY_BODY_BYTES) {
@@ -498,9 +532,7 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
             }
             const body = JSON.parse(raw);
             reference = typeof body.reference === 'string' ? body.reference.trim() : '';
-            if (typeof body.amountKobo === 'number' && Number.isFinite(body.amountKobo)) {
-                amountKobo = Math.min(Math.max(Math.round(body.amountKobo), 0), 10_000_000);
-            }
+            rawAmountKobo = body.amountKobo;
         } catch {
             return json({ ok: false, reason: 'Malformed request' }, 400, origin);
         }
@@ -509,6 +541,25 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
         }
         if (TIP_REF_PREFIX.test(reference)) {
             return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
+        }
+        if (/^kp-/i.test(reference)) {
+            return json(
+                { ok: false, reason: 'Cross-app references cannot unlock ShapeKeeper' },
+                400,
+                origin
+            );
+        }
+
+        const expectedKobo = EXPECTED_KOBO();
+        if (expectedKobo === null) {
+            return json({ ok: false, reason: 'Payments misconfigured' }, 503, origin);
+        }
+        if (
+            typeof rawAmountKobo !== 'number' ||
+            !Number.isInteger(rawAmountKobo) ||
+            rawAmountKobo !== expectedKobo
+        ) {
+            return json({ ok: false, reason: 'Payment amount mismatch' }, 400, origin);
         }
 
         const secret = SECRET();
@@ -519,10 +570,23 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
         const r = (await ctx.runMutation(internal.licences.issue, {
             keyHash,
             reference,
-            amountKobo: amountKobo ?? EXPECTED_KOBO() ?? 1800,
+            amountKobo: rawAmountKobo,
         })) as { refunded?: boolean; created?: boolean; status?: string } | null;
 
-        if (r?.refunded) return json({ ok: false, reason: 'Reference was refunded' }, 402, origin);
+        if (r?.refunded) {
+            return json(
+                { ok: false, status: 'refunded', reason: 'Reference was refunded' },
+                402,
+                origin
+            );
+        }
+        if (r?.status === 'revoked') {
+            return json(
+                { ok: false, status: 'revoked', reason: 'Licence was revoked' },
+                402,
+                origin
+            );
+        }
         return json({ ok: true, minted: !!r?.created, status: r?.status ?? 'active' }, 200, origin);
     } catch (e: any) {
         console.error('[bridge/record-licence] uncaught', String(e?.stack || e));
@@ -556,6 +620,13 @@ export async function bridgeRevokeLicenceHandler(ctx: any, request: Request): Pr
         }
         if (TIP_REF_PREFIX.test(reference)) {
             return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
+        }
+        if (/^kp-/i.test(reference)) {
+            return json(
+                { ok: false, reason: 'Cross-app references cannot unlock ShapeKeeper' },
+                400,
+                origin
+            );
         }
 
         // Atomic tombstone + licence revocation inside one Convex mutation.

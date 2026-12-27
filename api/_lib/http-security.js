@@ -27,7 +27,7 @@ function normalizeValidHttpsOrigin(raw) {
 }
 
 export function getAllowedOrigins() {
-    const extra = normalizeValidHttpsOrigin(process.env.KIEPIE_SITE_ORIGIN);
+    const extra = normalizeValidHttpsOrigin(process.env.SHAPEKEEPER_SITE_ORIGIN);
     if (extra && !BASE_ALLOWED_ORIGINS.includes(extra)) {
         return [...BASE_ALLOWED_ORIGINS, extra];
     }
@@ -59,15 +59,24 @@ export function applyCors(req, res, methods = 'POST, OPTIONS') {
     return { allowed: true, origin: null };
 }
 
+function lastHop(headerValue) {
+    if (typeof headerValue !== 'string') return '';
+    const hops = headerValue
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    return hops.length ? hops[hops.length - 1] : '';
+}
+
 export function getClientIp(req) {
-    const forwarded =
-        req.headers?.['x-forwarded-for']
-            ?.split(',')
-            .map((s) => s.trim())
-            .filter(Boolean) || [];
     const realIp =
         typeof req.headers?.['x-real-ip'] === 'string' ? req.headers['x-real-ip'].trim() : '';
-    return realIp || forwarded[forwarded.length - 1] || req.socket?.remoteAddress || 'unknown';
+    if (realIp) return realIp;
+    const vercelIp = lastHop(req.headers?.['x-vercel-forwarded-for']);
+    if (vercelIp) return vercelIp;
+    const forwardedIp = lastHop(req.headers?.['x-forwarded-for']);
+    if (forwardedIp) return forwardedIp;
+    return req.socket?.remoteAddress || 'unknown';
 }
 
 export function setRateLimitHeaders(res, limit, rateLimit) {
@@ -78,11 +87,4 @@ export function setRateLimitHeaders(res, limit, rateLimit) {
         const retrySeconds = Math.max(1, Math.ceil((rateLimit.resetAt - Date.now()) / 1000));
         res.setHeader('Retry-After', String(retrySeconds));
     }
-}
-
-export function resolveSiteOrigin(corsOrigin) {
-    if (corsOrigin && getAllowedOrigins().includes(corsOrigin)) {
-        return corsOrigin;
-    }
-    return normalizeValidHttpsOrigin(process.env.KIEPIE_SITE_ORIGIN) || BASE_ALLOWED_ORIGINS[0];
 }

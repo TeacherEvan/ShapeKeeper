@@ -287,6 +287,11 @@ export async function revalidateStoredLicense() {
     ) {
         return { checked: false };
     }
+    try {
+        window.localStorage.removeItem(LICENSE_STORAGE_KEY);
+    } catch {
+        // Ignore storage errors when clearing a confirmed-revoked key.
+    }
     LevelsProgress.setEntitled(false);
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
         window.dispatchEvent(

@@ -117,13 +117,25 @@ function isValidBridgeUrl(rawUrl) {
     }
 }
 
+function getNormalizedPaystackSecret() {
+    const rawSecret = process.env.PAYSTACK_SECRET_KEY ?? '';
+    const trimmedSecret = rawSecret.trim();
+    return /^\[?SENSITIVE\]?$/i.test(trimmedSecret) ? '' : trimmedSecret;
+}
+
+export async function getReferenceStatus(reference) {
+    if (await kvGet(`${REFUNDED_PREFIX}${reference}`)) return 'refunded';
+    const existingRef = await kvGet(`${REF_PREFIX}${reference}`);
+    if (!existingRef) return null;
+    const existing = await kvGet(`${KEY_PREFIX}${existingRef}`);
+    return existing?.status ?? null;
+}
+
 export async function mintLicence(reference, _email, amountKobo) {
     const isRefunded = await kvGet(`${REFUNDED_PREFIX}${reference}`);
     if (isRefunded) return { key: '', created: false, status: 'refunded' };
 
-    const rawSecret = process.env.PAYSTACK_SECRET_KEY ?? '';
-    const trimmedSecret = rawSecret.trim();
-    const secret = /^\[?SENSITIVE\]?$/i.test(trimmedSecret) ? '' : trimmedSecret;
+    const secret = getNormalizedPaystackSecret();
     const existingRef = await kvGet(`${REF_PREFIX}${reference}`);
     if (existingRef) {
         const existing = await kvGet(`${KEY_PREFIX}${existingRef}`);
@@ -190,14 +202,21 @@ export async function persistBridge(reference, amountKobo, _email) {
             signal: controller.signal,
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || data?.ok !== true) {
+        const licenceStatus = typeof data?.status === 'string' ? data.status : undefined;
+        if (
+            !res.ok ||
+            data?.ok !== true ||
+            licenceStatus === 'revoked' ||
+            licenceStatus === 'refunded'
+        ) {
             return {
                 bridged: false,
                 status: res.status,
+                licenceStatus,
                 reason: data?.reason || 'bridge rejected',
             };
         }
-        return { bridged: true, minted: !!data.minted };
+        return { bridged: true, minted: !!data.minted, licenceStatus };
     } catch (err) {
         return { bridged: false, error: String(err?.message || err) };
     } finally {
@@ -267,6 +286,42 @@ export async function revokeByReference(reference) {
     licence.revokedReason = 'refunded';
     await kvSet(`${KEY_PREFIX}${kHash}`, licence);
     logger.warn('Licence revoked by reference', { reference, keyHash: kHash });
+    return true;
+}
+
+/**
+ * Record a revoked status for a reference even when no local record exists yet,
+ * so bridge-confirmed revocations never write an active local cache entry.
+ */
+export async function markRevoked(reference, reason = 'revoked') {
+    const existingRef = await kvGet(`${REF_PREFIX}${reference}`);
+    if (existingRef) {
+        const existing = await kvGet(`${KEY_PREFIX}${existingRef}`);
+        if (existing) {
+            existing.status = 'revoked';
+            existing.revokedAt = Date.now();
+            existing.revokedReason = reason;
+            await kvSet(`${KEY_PREFIX}${existingRef}`, existing);
+            logger.warn('Licence marked revoked', { reference, keyHash: existingRef, reason });
+            return true;
+        }
+    }
+    const secret = getNormalizedPaystackSecret();
+    if (!secret) return false;
+    const key = await deriveLicenceKey(reference, secret);
+    const kHash = await keyHash(key);
+    const licence = {
+        keyHash: kHash,
+        reference,
+        status: 'revoked',
+        revokedAt: Date.now(),
+        revokedReason: reason,
+    };
+    await Promise.all([
+        kvSet(`${KEY_PREFIX}${kHash}`, licence),
+        kvSet(`${REF_PREFIX}${reference}`, kHash),
+    ]);
+    logger.warn('Licence marked revoked', { reference, keyHash: kHash, reason });
     return true;
 }
 
