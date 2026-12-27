@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    LICENSE_STORAGE_KEY,
     getValidateUrl,
     isPaywallEnabled,
     openUnlockGate,
+    revalidateStoredLicense,
     validateLicenseKey,
 } from '../src/ui/UnlockGate.js';
 
@@ -94,5 +96,23 @@ describe('UnlockGate licence validation', () => {
 
         expect(localStorage.getItem('shapekeeper_license.v1')).toContain('SK-ABCD-EFGH-JKLM-NPQR');
         expect(onUnlocked).toHaveBeenCalledTimes(1);
+    });
+
+    it('P2-4: revalidateStoredLicense deletes revoked key from localStorage but keeps it on transient 503', async () => {
+        window.PAYWALL_ENABLED = true;
+        localStorage.setItem(
+            LICENSE_STORAGE_KEY,
+            JSON.stringify({ key: 'SK-ABCD-EFGH-JKLM-NPQR' })
+        );
+
+        global.fetch = vi.fn(async () => ({ ok: false, status: 503 }));
+        const transient = await revalidateStoredLicense();
+        expect(transient.checked).toBe(false);
+        expect(localStorage.getItem(LICENSE_STORAGE_KEY)).not.toBeNull();
+
+        global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ valid: false }) }));
+        const revoked = await revalidateStoredLicense();
+        expect(revoked).toEqual({ checked: true, valid: false });
+        expect(localStorage.getItem(LICENSE_STORAGE_KEY)).toBeNull();
     });
 });

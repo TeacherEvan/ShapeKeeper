@@ -76,10 +76,17 @@ describe('PWA manifest and registration', () => {
 
     it('registration never blocks the game if the worker cannot register', () => {
         const reg = read('scripts/offline-register.js');
-        expect(reg).toContain("navigator.serviceWorker");
+        expect(reg).toContain('navigator.serviceWorker');
         expect(reg).toContain(".register('/sw.js'");
         expect(reg).toContain('catch');
         expect(reg).toContain('ShapeKeeperOffline');
+    });
+
+    it('P2-2: excludes payment pages and Paystack redirect query strings from SW caching', () => {
+        expect(SW).toContain("'/checkout.html'");
+        expect(SW).toContain("'/donate.html'");
+        expect(SW).toContain("searchParams.has('reference')");
+        expect(SW).toContain("searchParams.has('trxref')");
     });
 
     it('vercel.json keeps the CSP strict and still allows the same-origin worker', () => {
