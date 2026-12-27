@@ -137,12 +137,12 @@ N/A — Existing Playwright E2E `tests/e2e/paystack-logo-and-tips.spec.js` alrea
 | `api/paystack/webhook.js` | `handler()` HMAC + refund/dispute | `tests/webhook-signature.test.js` | Event-List Blind Spot | `3/4 (75%)` | `refund.success`, `charge.dispute.create`/`success`, nested `data.transaction.reference` |
 | `api/license/validate.js` | `handler()` body + RL + lookup | `tests/api-endpoints.test.js` | Pre-Parsed Only | `2/4 (50%)` | Raw string form body, per-key/global RL |
 | `api/_lib/license-store.js` | `persistBridge()`, `mintLicence()` | `tests/api-endpoints.test.js` | Mock-Mirror Status | `3/4 (75%)` | `licenceStatus: 'revoked'` propagation |
-| `api/_lib/payment.js` | `paymentMatchesOrder()` | `tests/api-endpoints.test.js` | Missing Ref/Meta | `2/4 (50%)` | `data.reference` binding, `isNonUnlockMetadata`, `kp-*` rejection |
+| `api/_lib/http-security.js` | `getClientIp()`, `getAllowedOrigins()` | `tests/payment-security-audit.test.js` | Header Blind Spot | `2/4 (50%)` | `x-vercel-forwarded-for`, `SHAPEKEEPER_SITE_ORIGIN` |
 | `convex/http.ts` | `bridgeRecordLicenceHandler`, `paystackWebhookHandler` | `convex/http.test.ts` | Status Ignored | `2/4 (50%)` | Bridge `revoked` `402`, `amountKobo !== EXPECTED_KOBO`, dispute events |
+| `convex/licences.ts` | `issue()`, `revokeByReference()`, `getByHash()` | `convex/licences.test.ts` | None | `4/4 (100%)` | Covered atomically (refund tombstone + revoke) |
 | `convex/paystackAuth.ts` | `paymentMatchesOrder()` | `convex/paystackAuth.test.ts` | Missing Ref/Meta | `3/4 (75%)` | `data.reference` binding, tip/foreign-app metadata |
 | `scripts/checkout.js` | `initPaystack()`, `checkRedirectReference()` | `tests/payment-surface.test.js` (static only) | Implementation-Coupled / No DOM Test | `0/4 (0%)` | Redirect race vs `inline.js`, `SKTIP-`/`kp-` rejection, timeout |
 | `src/ui/UnlockGate.js` | `revalidateStoredLicense()` | `tests/unlock-gate.test.js` | Result-Only | `3/4 (75%)` | Removing `LICENSE_STORAGE_KEY` on revocation |
-| `sw.js` | `isCacheableSameOrigin()` | `tests/offline-shell.test.js` | Narrow Path Check | `4/4 (100% -> partial)` | Wait: no assertion for `/checkout.html`, `/donate.html`, `?reference=` (revised `4/4` → counted in `24/40`: `scripts/checkout.js` `0/4`, `verify/validate/payment/convex/http` `2/4` each) |
 
 ### Why Existing Tests Missed Discovered P0/P1 Defects
 
