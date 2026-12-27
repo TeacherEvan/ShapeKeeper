@@ -889,4 +889,279 @@ describe('Payment security audit regressions', () => {
             delete process.env.BRIDGE_TOKEN;
         }
     });
+
+    it('P1-1: binds data.reference and rejects kp- refs and tip/foreign-app metadata on verify and Convex charge.success', async () => {
+        const prevSecret = process.env.PAYSTACK_SECRET_KEY;
+        const prevAmount = process.env.PAYSTACK_AMOUNT_KOBO;
+        const prevCurrency = process.env.PAYSTACK_CURRENCY;
+        const prevBridgeUrl = process.env.CONVEX_BRIDGE_URL;
+        const prevVercelEnv = process.env.VERCEL_ENV;
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + 'e'.repeat(40);
+        process.env.PAYSTACK_AMOUNT_KOBO = '1800';
+        process.env.PAYSTACK_CURRENCY = 'ZAR';
+        delete process.env.CONVEX_BRIDGE_URL;
+        delete process.env.VERCEL_ENV;
+        try {
+            vi.resetModules();
+            const { default: verifyHandler } = await import('../api/paystack/verify.js');
+            const { verifyPaymentHandler, paystackWebhookHandler } =
+                await import('../convex/http.ts');
+
+            // 1. kp- reference rejected on both Vercel and Convex
+            const kpRef = 'kp-lea-ZAR-' + 'a'.repeat(32);
+            const vKp = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.101',
+                    },
+                    body: { reference: kpRef },
+                },
+                vKp
+            );
+            expect(vKp.statusCode).toBe(400);
+
+            const cKp = await verifyPaymentHandler(
+                { runMutation: vi.fn(async () => ({ allowed: true })) },
+                new Request('https://example.convex.site/paystack/verify', {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'content-type': 'application/json',
+                    },
+                    body: JSON.stringify({ reference: kpRef }),
+                })
+            );
+            expect(cKp.status).toBe(400);
+
+            // 2. Case-mismatched data.reference rejected with 402
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async () => ({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        data: {
+                            status: 'success',
+                            amount: 1800,
+                            currency: 'ZAR',
+                            reference: 'SK-ABC123',
+                        },
+                    }),
+                }))
+            );
+            const vCase = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.102',
+                    },
+                    body: { reference: 'sk-abc123' },
+                },
+                vCase
+            );
+            expect(vCase.statusCode).toBe(402);
+
+            const cCase = await verifyPaymentHandler(
+                { runMutation: vi.fn(async () => ({ allowed: true })) },
+                new Request('https://example.convex.site/paystack/verify', {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'content-type': 'application/json',
+                    },
+                    body: JSON.stringify({ reference: 'sk-abc123' }),
+                })
+            );
+            expect(cCase.status).toBe(402);
+
+            // 3. Tip metadata & foreign-app metadata rejected on unlock verify
+            for (const metadata of [
+                { kind: 'voluntary-tip' },
+                { product: 'shapekeeper-tip' },
+                { app: 'kiepie-quad' },
+            ]) {
+                vi.stubGlobal(
+                    'fetch',
+                    vi.fn(async () => ({
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            data: {
+                                status: 'success',
+                                amount: 1800,
+                                currency: 'ZAR',
+                                reference: 'SK-meta_test_1',
+                                metadata,
+                            },
+                        }),
+                    }))
+                );
+                const vMeta = createRes();
+                await verifyHandler(
+                    {
+                        method: 'POST',
+                        headers: {
+                            origin: 'https://shape-keeper.vercel.app',
+                            'x-real-ip': '203.0.113.103',
+                        },
+                        body: { reference: 'SK-meta_test_1' },
+                    },
+                    vMeta
+                );
+                expect(vMeta.statusCode).toBe(402);
+
+                const cMeta = await verifyPaymentHandler(
+                    { runMutation: vi.fn(async () => ({ allowed: true })) },
+                    new Request('https://example.convex.site/paystack/verify', {
+                        method: 'POST',
+                        headers: {
+                            origin: 'https://shape-keeper.vercel.app',
+                            'content-type': 'application/json',
+                        },
+                        body: JSON.stringify({ reference: 'SK-meta_test_1' }),
+                    })
+                );
+                expect(cMeta.status).toBe(402);
+            }
+
+            // 4. Convex charge.success webhook ignores foreign app / tip metadata / kp- refs
+            const runMutation = vi.fn();
+            for (const data of [
+                {
+                    reference: kpRef,
+                    status: 'success',
+                    amount: 1800,
+                    currency: 'ZAR',
+                },
+                {
+                    reference: 'SK-foreign_meta_1',
+                    status: 'success',
+                    amount: 1800,
+                    currency: 'ZAR',
+                    metadata: { app: 'kiepie-quad' },
+                },
+                {
+                    reference: 'SK-tip_meta_1',
+                    status: 'success',
+                    amount: 1800,
+                    currency: 'ZAR',
+                    metadata: { kind: 'voluntary-tip' },
+                },
+            ]) {
+                const raw = JSON.stringify({ event: 'charge.success', data });
+                const sig = await hmac512Hex(process.env.PAYSTACK_SECRET_KEY, raw);
+                const res = await paystackWebhookHandler(
+                    { runMutation, runQuery: vi.fn() },
+                    new Request('https://example.convex.site/paystack/webhook', {
+                        method: 'POST',
+                        headers: { 'x-paystack-signature': sig },
+                        body: raw,
+                    })
+                );
+                expect(res.status).toBe(200);
+            }
+            expect(runMutation).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllGlobals();
+            if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+            else process.env.PAYSTACK_SECRET_KEY = prevSecret;
+            if (prevAmount === undefined) delete process.env.PAYSTACK_AMOUNT_KOBO;
+            else process.env.PAYSTACK_AMOUNT_KOBO = prevAmount;
+            if (prevCurrency === undefined) delete process.env.PAYSTACK_CURRENCY;
+            else process.env.PAYSTACK_CURRENCY = prevCurrency;
+            if (prevBridgeUrl === undefined) delete process.env.CONVEX_BRIDGE_URL;
+            else process.env.CONVEX_BRIDGE_URL = prevBridgeUrl;
+            if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+            else process.env.VERCEL_ENV = prevVercelEnv;
+        }
+    });
+
+    it('P1-2: both Vercel and Convex webhooks handle refund.success and charge.dispute.* with nested data.transaction.reference', async () => {
+        const prevSecret = process.env.PAYSTACK_SECRET_KEY;
+        const prevBridgeUrl = process.env.CONVEX_BRIDGE_URL;
+        const secret = 'sk_test_dispute_' + 'f'.repeat(32);
+        process.env.PAYSTACK_SECRET_KEY = secret;
+        delete process.env.CONVEX_BRIDGE_URL;
+        try {
+            vi.resetModules();
+            vi.doMock('../api/_lib/license-store.js', () => ({
+                markRefunded: vi.fn(async () => true),
+                revokeByReference: vi.fn(async () => true),
+                isRefunded: vi.fn(async () => false),
+                persistBridgeRevoke: vi.fn(async () => ({ bridged: true })),
+            }));
+            const store = await import('../api/_lib/license-store.js');
+            const { default: vercelWebhook } = await import('../api/paystack/webhook.js');
+            const { paystackWebhookHandler } = await import('../convex/http.ts');
+
+            const disputeRaw = JSON.stringify({
+                event: 'charge.dispute.create',
+                data: { transaction: { reference: 'SK-dispute_nested_1' } },
+            });
+            const disputeSig = await hmac512Hex(secret, disputeRaw);
+            const vDisputeRes = createRes();
+            await vercelWebhook(
+                mockWebhookReq(disputeRaw, { 'x-paystack-signature': disputeSig }),
+                vDisputeRes
+            );
+            expect(vDisputeRes.statusCode).toBe(200);
+            expect(store.markRefunded).toHaveBeenCalledWith('SK-dispute_nested_1');
+            expect(store.revokeByReference).toHaveBeenCalledWith('SK-dispute_nested_1');
+
+            const refundSuccessRaw = JSON.stringify({
+                event: 'refund.success',
+                data: { transaction_reference: 'SK-refund_ok_1' },
+            });
+            const refundSuccessSig = await hmac512Hex(secret, refundSuccessRaw);
+            const vRefundRes = createRes();
+            await vercelWebhook(
+                mockWebhookReq(refundSuccessRaw, { 'x-paystack-signature': refundSuccessSig }),
+                vRefundRes
+            );
+            expect(vRefundRes.statusCode).toBe(200);
+            expect(store.markRefunded).toHaveBeenCalledWith('SK-refund_ok_1');
+            expect(store.revokeByReference).toHaveBeenCalledWith('SK-refund_ok_1');
+
+            const cMutations = [];
+            const cCtx = {
+                runMutation: vi.fn(async (_fn, args) => {
+                    cMutations.push(args);
+                }),
+                runQuery: vi.fn(),
+            };
+            const cDisputeRes = await paystackWebhookHandler(
+                cCtx,
+                new Request('https://example.convex.site/paystack/webhook', {
+                    method: 'POST',
+                    headers: { 'x-paystack-signature': disputeSig },
+                    body: disputeRaw,
+                })
+            );
+            expect(cDisputeRes.status).toBe(200);
+            const cRefundRes = await paystackWebhookHandler(
+                cCtx,
+                new Request('https://example.convex.site/paystack/webhook', {
+                    method: 'POST',
+                    headers: { 'x-paystack-signature': refundSuccessSig },
+                    body: refundSuccessRaw,
+                })
+            );
+            expect(cRefundRes.status).toBe(200);
+            expect(cMutations).toEqual([
+                { reference: 'SK-dispute_nested_1' },
+                { reference: 'SK-refund_ok_1' },
+            ]);
+            vi.doUnmock('../api/_lib/license-store.js');
+        } finally {
+            if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+            else process.env.PAYSTACK_SECRET_KEY = prevSecret;
+            if (prevBridgeUrl === undefined) delete process.env.CONVEX_BRIDGE_URL;
+            else process.env.CONVEX_BRIDGE_URL = prevBridgeUrl;
+        }
+    });
 });

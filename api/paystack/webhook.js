@@ -34,6 +34,22 @@ const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 const HEX_128 = /^[0-9a-f]{128}$/i;
 const REF_SHAPE = /^[A-Za-z0-9_-]{6,64}$/;
 const TIP_REF_PREFIX = /^SKTIP-/i;
+const FOREIGN_REF_PREFIX = /^kp-/i;
+
+function extractWebhookReference(eventType, data) {
+    if (!data || typeof data !== 'object') return '';
+    const nested =
+        data.transaction && typeof data.transaction === 'object'
+            ? data.transaction.reference
+            : '';
+    if (eventType === 'refund.processed' || eventType === 'refund.success') {
+        return data.transaction_reference || nested || data.reference || '';
+    }
+    if (typeof eventType === 'string' && eventType.startsWith('charge.dispute.')) {
+        return nested || data.transaction_reference || data.reference || '';
+    }
+    return data.reference || nested || '';
+}
 
 function hasUsablePaystackSecret(value) {
     const trimmed = typeof value === 'string' ? value.trim() : '';
@@ -146,12 +162,14 @@ export default async function handler(req, res) {
     });
 
     try {
-        const rawRef =
-            eventType === 'refund.processed'
-                ? data.transaction_reference || data.reference
-                : data.reference;
+        const rawRef = extractWebhookReference(eventType, data);
         const reference =
             typeof rawRef === 'string' && REF_SHAPE.test(rawRef.trim()) ? rawRef.trim() : '';
+
+        if (reference && FOREIGN_REF_PREFIX.test(reference)) {
+            logger.info('Cross-app reference ignored', { requestId, event: eventType, reference });
+            return res.status(200).json({ received: true });
+        }
 
         switch (eventType) {
             case 'charge.success': {
@@ -165,7 +183,10 @@ export default async function handler(req, res) {
             }
 
             case 'charge.refunded':
-            case 'refund.processed': {
+            case 'refund.processed':
+            case 'refund.success':
+            case 'charge.dispute.create':
+            case 'charge.dispute.success': {
                 // Voluntary tips never mint licences, so tip refunds must not write
                 // licence tombstones or trigger bridge revokes.
                 if (reference && TIP_REF_PREFIX.test(reference)) {

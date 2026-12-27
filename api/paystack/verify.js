@@ -13,6 +13,7 @@ import {
     getExpectedKobo,
     getExpectedCurrency,
 } from '../_lib/license-store.js';
+import { isForeignAppReference, isNonUnlockMetadata } from '../_lib/payment.js';
 import {
     applySecurityHeaders,
     applyCors,
@@ -83,6 +84,11 @@ export default async function handler(req, res) {
                 .status(400)
                 .json({ ok: false, reason: 'Tip references cannot unlock levels' });
         }
+        if (isForeignAppReference(reference)) {
+            return res
+                .status(400)
+                .json({ ok: false, reason: 'Cross-app references cannot unlock ShapeKeeper' });
+        }
     }
 
     const rawSecret = process.env.PAYSTACK_SECRET_KEY;
@@ -102,7 +108,11 @@ export default async function handler(req, res) {
 
     try {
         const response = await fetch(`${PAYSTACK_API}${encodeURIComponent(reference)}`, {
-            headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
+            headers: {
+                Authorization: `Bearer ${secret}`,
+                Accept: 'application/json',
+                'User-Agent': 'Mozilla/5.0 (compatible; ShapeKeeper/1.0)',
+            },
             redirect: 'error',
             signal: AbortSignal.timeout(10_000),
         });
@@ -124,7 +134,7 @@ export default async function handler(req, res) {
                       : -1;
             if (
                 matchedAmount < 0 ||
-                !paymentMatchesOrder(data, matchedAmount, getExpectedCurrency())
+                !paymentMatchesOrder(data, matchedAmount, getExpectedCurrency(), reference)
             ) {
                 return res
                     .status(402)
@@ -139,7 +149,10 @@ export default async function handler(req, res) {
             });
         }
 
-        if (!paymentMatchesOrder(data, expectedKobo, getExpectedCurrency())) {
+        if (
+            isNonUnlockMetadata(data) ||
+            !paymentMatchesOrder(data, expectedKobo, getExpectedCurrency(), reference)
+        ) {
             return res.status(402).json({ ok: false, reason: 'Payment did not match the order' });
         }
 

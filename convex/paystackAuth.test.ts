@@ -104,4 +104,23 @@ describe('paystackAuth - authoritative order check', () => {
         expect(paymentMatchesOrder(null, 1800, 'ZAR')).toBe(false);
         expect(paymentMatchesOrder(undefined, 1800, 'ZAR')).toBe(false);
     });
+
+    it('rejects mismatched data.reference when expectedReference is supplied', () => {
+        expect(
+            paymentMatchesOrder(
+                { status: 'success', amount: 1800, currency: 'ZAR', reference: 'SK-ABC123' },
+                1800,
+                'ZAR',
+                'SK-ABC123'
+            )
+        ).toBe(true);
+        expect(
+            paymentMatchesOrder(
+                { status: 'success', amount: 1800, currency: 'ZAR', reference: 'SK-ABC123' },
+                1800,
+                'ZAR',
+                'sk-abc123'
+            )
+        ).toBe(false);
+    });
 });

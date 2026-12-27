@@ -6,13 +6,40 @@
 export const EXPECTED_KOBO = 1800;
 export const EXPECTED_CURRENCY = 'ZAR';
 
+export function isForeignAppReference(ref) {
+    return typeof ref === 'string' && /^kp-/i.test(ref.trim());
+}
+
+export function isNonUnlockMetadata(data) {
+    const meta = data?.metadata;
+    if (!meta || typeof meta !== 'object') return false;
+    if (meta.kind === 'voluntary-tip' || meta.product === 'shapekeeper-tip') return true;
+    if (
+        typeof meta.app === 'string' &&
+        meta.app.trim() !== '' &&
+        meta.app.trim().toLowerCase() !== 'shapekeeper'
+    ) {
+        return true;
+    }
+    return false;
+}
+
 export function paymentMatchesOrder(
     data,
     expectedKobo = EXPECTED_KOBO,
-    expectedCurrency = EXPECTED_CURRENCY
+    expectedCurrency = EXPECTED_CURRENCY,
+    expectedReference = undefined
 ) {
     if (!data || data.status !== 'success') return false;
     if (Number(data.amount) !== expectedKobo) return false;
     if (String(data.currency).toUpperCase() !== expectedCurrency) return false;
+    if (
+        typeof expectedReference === 'string' &&
+        expectedReference.length > 0 &&
+        data.reference !== undefined &&
+        data.reference !== null
+    ) {
+        if (String(data.reference).trim() !== expectedReference) return false;
+    }
     return true;
 }

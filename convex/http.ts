@@ -1,7 +1,13 @@
 import { httpRouter } from 'convex/server';
 import { httpAction } from './_generated/server';
 import { internal } from './_generated/api';
-import { isAllowedOrigin, paymentMatchesOrder, timingSafeHexEqual } from './paystackAuth';
+import {
+    isAllowedOrigin,
+    isForeignAppReference,
+    isNonUnlockMetadata,
+    paymentMatchesOrder,
+    timingSafeHexEqual,
+} from './paystackAuth';
 import { deriveLicenceKey } from './derive';
 
 const TIP_REF_PREFIX = /^SKTIP-/i;
@@ -246,6 +252,13 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
     if (TIP_REF_PREFIX.test(reference)) {
         return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
     }
+    if (isForeignAppReference(reference)) {
+        return json(
+            { ok: false, reason: 'Cross-app references cannot unlock ShapeKeeper' },
+            400,
+            origin
+        );
+    }
 
     const limited = await consumePublicRateLimits(ctx, 'httpVerifyPayment', reference, origin, {
         ok: false,
@@ -267,7 +280,11 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
     const timeout = setTimeout(() => controller.abort(), 10000);
     try {
         const response = await fetch(`${PAYSTACK_API}${encodeURIComponent(reference)}`, {
-            headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
+            headers: {
+                Authorization: `Bearer ${secret}`,
+                Accept: 'application/json',
+                'User-Agent': 'Mozilla/5.0 (compatible; ShapeKeeper/1.0)',
+            },
             redirect: 'error',
             signal: controller.signal,
         });
@@ -286,8 +303,11 @@ export async function verifyPaymentHandler(ctx: any, request: Request): Promise<
         clearTimeout(timeout);
     }
 
-    // Never trust the browser: status, amount AND currency come from Paystack's API.
-    if (!paymentMatchesOrder(data, expectedKobo, EXPECTED_CURRENCY())) {
+    // Never trust the browser: status, amount, currency AND reference come from Paystack's API.
+    if (
+        isNonUnlockMetadata(data) ||
+        !paymentMatchesOrder(data, expectedKobo, EXPECTED_CURRENCY(), reference)
+    ) {
         return json({ ok: false, reason: 'Payment did not match the order' }, 402, origin);
     }
 
@@ -356,12 +376,18 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
     }
 
     const data = event?.data;
+    const nestedRef =
+        data?.transaction && typeof data.transaction === 'object'
+            ? data.transaction.reference
+            : '';
     const rawRef =
-        event?.event === 'refund.processed'
-            ? data?.transaction_reference || data?.reference
-            : data?.reference;
+        event?.event === 'refund.processed' || event?.event === 'refund.success'
+            ? data?.transaction_reference || nestedRef || data?.reference
+            : typeof event?.event === 'string' && event.event.startsWith('charge.dispute.')
+              ? nestedRef || data?.transaction_reference || data?.reference
+              : data?.reference || nestedRef;
     const reference = typeof rawRef === 'string' ? rawRef.trim() : '';
-    if (!REF_SHAPE.test(reference)) {
+    if (!REF_SHAPE.test(reference) || isForeignAppReference(reference)) {
         return new Response('ok', {
             status: 200,
             headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
@@ -372,8 +398,9 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
     if (
         event.event === 'charge.success' &&
         !TIP_REF_PREFIX.test(reference) &&
+        !isNonUnlockMetadata(data) &&
         expectedKobo !== null &&
-        paymentMatchesOrder(data, expectedKobo, EXPECTED_CURRENCY())
+        paymentMatchesOrder(data, expectedKobo, EXPECTED_CURRENCY(), reference)
     ) {
         await mintLicence(
             ctx,
@@ -382,7 +409,11 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
             Number(data.amount)
         );
     } else if (
-        (event.event === 'charge.refunded' || event.event === 'refund.processed') &&
+        (event.event === 'charge.refunded' ||
+            event.event === 'refund.processed' ||
+            event.event === 'refund.success' ||
+            event.event === 'charge.dispute.create' ||
+            event.event === 'charge.dispute.success') &&
         !TIP_REF_PREFIX.test(reference)
     ) {
         // Atomic tombstone + licence revocation inside one Convex mutation.
