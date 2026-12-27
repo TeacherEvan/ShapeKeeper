@@ -1367,4 +1367,209 @@ describe('Payment security audit regressions', () => {
             else process.env.PAYSTACK_AMOUNT_KOBO = prevAmount;
         }
     });
+
+    it('Finding 3: verify confirms bridge before writing active local cache, short-circuits local revoked/refunded, and checks prod CONVEX_BRIDGE_TOKEN length', async () => {
+        const prevEnv = { ...process.env };
+        delete process.env.KV_REST_API_URL;
+        delete process.env.KV_REST_API_TOKEN;
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + '3'.repeat(40);
+        process.env.PAYSTACK_AMOUNT_KOBO = '1800';
+        process.env.PAYSTACK_CURRENCY = 'ZAR';
+        process.env.CONVEX_BRIDGE_URL = 'https://example.convex.site';
+        try {
+            // 1. prod with missing or short CONVEX_BRIDGE_TOKEN returns 503 without calling fetch
+            process.env.VERCEL_ENV = 'production';
+            const fetchSpy = vi.fn();
+            vi.stubGlobal('fetch', fetchSpy);
+            vi.resetModules();
+            const { default: prodVerify } = await import('../api/paystack/verify.js');
+
+            delete process.env.CONVEX_BRIDGE_TOKEN;
+            const missingTokRes = createRes();
+            await prodVerify(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.131',
+                    },
+                    body: { reference: 'SK-prod_missing_tok' },
+                },
+                missingTokRes
+            );
+            expect(missingTokRes.statusCode).toBe(503);
+
+            process.env.CONVEX_BRIDGE_TOKEN = 'too-short';
+            const shortTokRes = createRes();
+            await prodVerify(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.132',
+                    },
+                    body: { reference: 'SK-prod_short_tok' },
+                },
+                shortTokRes
+            );
+            expect(shortTokRes.statusCode).toBe(503);
+            expect(fetchSpy).not.toHaveBeenCalled();
+
+            // 2. When bridge fails with 500 -> 502, local cache must NOT contain an active licence
+            delete process.env.VERCEL_ENV;
+            process.env.CONVEX_BRIDGE_TOKEN = 'b'.repeat(32);
+            vi.resetModules();
+            const store = await import('../api/_lib/license-store.js');
+            const { default: verifyHandler } = await import('../api/paystack/verify.js');
+
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async (url) => {
+                    if (String(url).includes('api.paystack.co')) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            json: async () => ({
+                                data: {
+                                    status: 'success',
+                                    amount: 1800,
+                                    currency: 'ZAR',
+                                    reference: 'SK-bridge_502_clean',
+                                },
+                            }),
+                        };
+                    }
+                    return { ok: false, status: 500, json: async () => ({ ok: false }) };
+                })
+            );
+            const res502 = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.133',
+                    },
+                    body: { reference: 'SK-bridge_502_clean' },
+                },
+                res502
+            );
+            expect(res502.statusCode).toBe(502);
+            const derived502 = await deriveLicenceKey(
+                'SK-bridge_502_clean',
+                process.env.PAYSTACK_SECRET_KEY
+            );
+            expect(await store.getLicenceByKey(derived502)).toBeUndefined();
+
+            // 3. During in-flight bridge call returning 402 revoked, local cache is NOT active yet;
+            //    afterwards it is persisted as revoked.
+            const derivedInFlight = await deriveLicenceKey(
+                'SK-inflight_rev_1',
+                process.env.PAYSTACK_SECRET_KEY
+            );
+            let statusDuringBridge = 'not-checked';
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async (url) => {
+                    if (String(url).includes('api.paystack.co')) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            json: async () => ({
+                                data: {
+                                    status: 'success',
+                                    amount: 1800,
+                                    currency: 'ZAR',
+                                    reference: 'SK-inflight_rev_1',
+                                },
+                            }),
+                        };
+                    }
+                    const cachedNow = await store.getLicenceByKey(derivedInFlight);
+                    statusDuringBridge = cachedNow?.status ?? undefined;
+                    return {
+                        ok: false,
+                        status: 402,
+                        json: async () => ({
+                            ok: false,
+                            status: 'revoked',
+                            reason: 'Licence was revoked',
+                        }),
+                    };
+                })
+            );
+            const revRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.134',
+                    },
+                    body: { reference: 'SK-inflight_rev_1' },
+                },
+                revRes
+            );
+            expect(revRes.statusCode).toBe(402);
+            expect(statusDuringBridge).toBeUndefined();
+            expect((await store.getLicenceByKey(derivedInFlight))?.status).toBe('revoked');
+
+            // 4. Already locally refunded or revoked reference returns 402 WITHOUT calling bridge
+            let bridgeCalledForLocal = 0;
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async (url) => {
+                    if (String(url).includes('api.paystack.co')) {
+                        const ref = decodeURIComponent(String(url).split('/').pop() || '');
+                        return {
+                            ok: true,
+                            status: 200,
+                            json: async () => ({
+                                data: {
+                                    status: 'success',
+                                    amount: 1800,
+                                    currency: 'ZAR',
+                                    reference: ref,
+                                },
+                            }),
+                        };
+                    }
+                    bridgeCalledForLocal++;
+                    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+                })
+            );
+            await store.markRefunded('SK-local_refunded_1');
+            const localRefRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.135',
+                    },
+                    body: { reference: 'SK-local_refunded_1' },
+                },
+                localRefRes
+            );
+            expect(localRefRes.statusCode).toBe(402);
+
+            const localRevRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.136',
+                    },
+                    body: { reference: 'SK-inflight_rev_1' },
+                },
+                localRevRes
+            );
+            expect(localRevRes.statusCode).toBe(402);
+            expect(bridgeCalledForLocal).toBe(0);
+        } finally {
+            vi.unstubAllGlobals();
+            process.env = prevEnv;
+        }
+    });
 });
