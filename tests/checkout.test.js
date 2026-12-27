@@ -65,6 +65,7 @@ describe('scripts/checkout.js', () => {
             'script[src="https://js.paystack.co/v1/inline.js"]'
         );
         expect(injected).not.toBeNull();
+        window.PaystackPop = { setup: vi.fn() };
         if (typeof injected.onload === 'function') injected.onload();
         expect(btn.disabled).toBe(true);
         expect(msg.textContent).toBe('Checking payment…');
@@ -137,5 +138,122 @@ describe('scripts/checkout.js', () => {
         expect(document.getElementById('keyDisplay').textContent).toContain(
             'SK-WXYZ-2345-6789-ABCD'
         );
+    });
+
+    it('Finding 2a: still verifies redirect reference when PAYSTACK_PUBLIC_KEY is cleared', async () => {
+        mountCheckoutDom();
+        window.PAYSTACK_PUBLIC_KEY = '';
+        window.history.replaceState({}, '', '/checkout.html?reference=SK-pausedRedirect1');
+        const fetchSpy = vi.fn(async () => ({
+            ok: true,
+            json: async () => ({ ok: true, key: 'SK-PAUS-ED23-4567-89AB' }),
+        }));
+        vi.stubGlobal('fetch', fetchSpy);
+
+        window.ShapeKeeperInitCheckout();
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(document.getElementById('keyDisplay').textContent).toContain(
+            'SK-PAUS-ED23-4567-89AB'
+        );
+        expect(document.getElementById('pay').disabled).toBe(true);
+        expect(document.getElementById('pay').textContent).toBe('Store not ready');
+        expect(
+            document.head.querySelector('script[src="https://js.paystack.co/v1/inline.js"]')
+        ).toBeNull();
+
+        // Without a redirect reference, show store-not-ready message and keep button disabled.
+        mountCheckoutDom();
+        window.history.replaceState({}, '', '/checkout.html');
+        window.ShapeKeeperInitCheckout();
+        expect(document.getElementById('msg').textContent).toBe(
+            'Payments are not configured yet. Please check back later.'
+        );
+        expect(document.getElementById('pay').disabled).toBe(true);
+        expect(document.getElementById('pay').textContent).toBe('Store not ready');
+    });
+
+    it('Finding 2b: keeps #pay disabled after redirect verify if inline.js failed to load', async () => {
+        mountCheckoutDom();
+        window.history.replaceState({}, '', '/checkout.html?reference=SK-inlineFailRef1');
+        let resolveVerify;
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(
+                () =>
+                    new Promise((res) => {
+                        resolveVerify = res;
+                    })
+            )
+        );
+
+        window.ShapeKeeperInitCheckout();
+        const injected = document.head.querySelector(
+            'script[src="https://js.paystack.co/v1/inline.js"]'
+        );
+        expect(injected).not.toBeNull();
+        if (typeof injected.onerror === 'function') injected.onerror();
+        expect(document.getElementById('pay').disabled).toBe(true);
+
+        resolveVerify({
+            ok: true,
+            json: async () => ({ ok: true, key: 'SK-FAIL-LOAD-1234-5678' }),
+        });
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(document.getElementById('keyDisplay').textContent).toContain(
+            'SK-FAIL-LOAD-1234-5678'
+        );
+        expect(document.getElementById('pay').disabled).toBe(true);
+    });
+
+    it('Finding 8: handles fetch AbortError/timeout in both redirect and modal verify flows', async () => {
+        // 1. Redirect verify timeout while inline.js has not loaded
+        mountCheckoutDom();
+        window.history.replaceState({}, '', '/checkout.html?reference=SK-timeoutRedir1');
+        const abortErr = new DOMException('The operation was aborted', 'AbortError');
+        const redirectFetch = vi.fn(async () => {
+            throw abortErr;
+        });
+        vi.stubGlobal('fetch', redirectFetch);
+
+        window.ShapeKeeperInitCheckout();
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(redirectFetch).toHaveBeenCalledTimes(1);
+        expect(redirectFetch.mock.calls[0][1].signal).toBeDefined();
+        expect(document.getElementById('msg').textContent).toContain('SK-timeoutRedir1');
+        expect(document.getElementById('keyDisplay').classList.contains('show')).toBe(false);
+        expect(document.getElementById('pay').disabled).toBe(true);
+
+        // 2. Modal verify timeout when inline.js is loaded and wired
+        mountCheckoutDom();
+        window.history.replaceState({}, '', '/checkout.html');
+        let captured = null;
+        window.PaystackPop = {
+            setup(opts) {
+                captured = opts;
+                return { openIframe: vi.fn() };
+            },
+        };
+        const modalFetch = vi.fn(async () => {
+            throw abortErr;
+        });
+        vi.stubGlobal('fetch', modalFetch);
+
+        window.ShapeKeeperInitCheckout();
+        const email = document.getElementById('email');
+        email.value = 'buyer@example.com';
+        document.getElementById('pay').click();
+        expect(captured).not.toBeNull();
+        captured.callback({ reference: 'SK-timeoutModal1' });
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(modalFetch).toHaveBeenCalledTimes(1);
+        expect(modalFetch.mock.calls[0][1].signal).toBeDefined();
+        expect(document.getElementById('msg').textContent).toContain('SK-timeoutModal1');
+        expect(document.getElementById('keyDisplay').classList.contains('show')).toBe(false);
+        expect(document.getElementById('pay').disabled).toBe(false);
     });
 });

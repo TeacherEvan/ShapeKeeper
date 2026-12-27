@@ -100,16 +100,96 @@ function initPaystack() {
         return EMAIL_RE.test(value) ? value : '';
     }
 
-    if (!publicKey) {
-        msg.textContent = 'Payments are not configured yet. Please check back later.';
+    function checkRedirectReference() {
+        if (!isSafeVerifyUrl(verifyUrl)) return false;
+        let reference = '';
+        try {
+            const urlParams = new URLSearchParams(window.location.search);
+            reference = (urlParams.get('reference') || urlParams.get('trxref') || '').trim();
+        } catch {
+            return false;
+        }
+        if (!reference) return false;
+
+        if (
+            !REF_SHAPE.test(reference) ||
+            TIP_REF_PREFIX.test(reference) ||
+            FOREIGN_REF_PREFIX.test(reference)
+        ) {
+            paymentStatusLocked = true;
+            msg.textContent = 'Invalid payment reference in URL.';
+            return true;
+        }
+
+        try {
+            window.history.replaceState({}, document.title, window.location.pathname);
+        } catch {
+            // Ignore history restrictions.
+        }
+
+        verifying = true;
+        paymentStatusLocked = true;
         btn.disabled = true;
-        btn.textContent = 'Store not ready';
-        return;
+        msg.textContent = 'Checking payment…';
+        fetch(verifyUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal:
+                typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                    ? AbortSignal.timeout(15_000)
+                    : undefined,
+            body: JSON.stringify({ reference }),
+        })
+            .then(async (r) => {
+                const data = await r.json().catch(() => null);
+                return { ok: r.ok, data };
+            })
+            .then(({ ok, data }) => {
+                if (ok && data && data.ok && data.key) {
+                    presentVerifiedKey(data.key, reference, msg, keyDisplay);
+                } else {
+                    msg.textContent =
+                        (data && data.reason) ||
+                        'Payment not confirmed yet. It can take a few seconds. Reference: ' +
+                            reference;
+                }
+            })
+            .catch(() => {
+                msg.textContent = 'Could not check status yet. Reference: ' + reference;
+            })
+            .finally(() => {
+                verifying = false;
+                if (Boolean(window.PaystackPop) && btn.dataset.wired === 'true') {
+                    btn.disabled = false;
+                    btn.textContent = payLabel;
+                }
+            });
+        return true;
     }
 
     if (!isSafeVerifyUrl(verifyUrl)) {
+        if (!publicKey) {
+            msg.textContent = 'Payments are not configured yet. Please check back later.';
+            btn.disabled = true;
+            btn.textContent = 'Store not ready';
+            return;
+        }
         msg.textContent = 'Verification service missing. Payments are paused.';
         btn.disabled = true;
+        return;
+    }
+
+    // Run redirect verification BEFORE early-returning on !publicKey or loading
+    // Paystack so paused stores still deliver keys to returning 3DS buyers and
+    // verifying/paymentStatusLocked block inline.js onload from clobbering status.
+    const handledRedirect = checkRedirectReference();
+
+    if (!publicKey) {
+        btn.disabled = true;
+        btn.textContent = 'Store not ready';
+        if (!handledRedirect) {
+            msg.textContent = 'Payments are not configured yet. Please check back later.';
+        }
         return;
     }
 
@@ -208,82 +288,18 @@ function initPaystack() {
             keyDisplay.classList.remove('show');
         } finally {
             verifying = false;
-            btn.disabled = false;
-            btn.textContent = payLabel;
-        }
-    }
-
-    function checkRedirectReference() {
-        let reference = '';
-        try {
-            const urlParams = new URLSearchParams(window.location.search);
-            reference = (urlParams.get('reference') || urlParams.get('trxref') || '').trim();
-        } catch {
-            return;
-        }
-        if (!reference) return;
-
-        if (
-            !REF_SHAPE.test(reference) ||
-            TIP_REF_PREFIX.test(reference) ||
-            FOREIGN_REF_PREFIX.test(reference)
-        ) {
-            paymentStatusLocked = true;
-            msg.textContent = 'Invalid payment reference in URL.';
-            return;
-        }
-
-        try {
-            window.history.replaceState({}, document.title, window.location.pathname);
-        } catch {
-            // Ignore history restrictions.
-        }
-
-        verifying = true;
-        paymentStatusLocked = true;
-        btn.disabled = true;
-        msg.textContent = 'Checking payment…';
-        fetch(verifyUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal:
-                typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-                    ? AbortSignal.timeout(15_000)
-                    : undefined,
-            body: JSON.stringify({ reference }),
-        })
-            .then(async (r) => {
-                const data = await r.json().catch(() => null);
-                return { ok: r.ok, data };
-            })
-            .then(({ ok, data }) => {
-                if (ok && data && data.ok && data.key) {
-                    presentVerifiedKey(data.key, reference, msg, keyDisplay);
-                } else {
-                    msg.textContent =
-                        (data && data.reason) ||
-                        'Payment not confirmed yet. It can take a few seconds. Reference: ' +
-                            reference;
-                }
-            })
-            .catch(() => {
-                msg.textContent = 'Could not check status yet. Reference: ' + reference;
-            })
-            .finally(() => {
-                verifying = false;
+            if (Boolean(window.PaystackPop) && btn.dataset.wired === 'true') {
                 btn.disabled = false;
                 btn.textContent = payLabel;
-            });
+            }
+        }
     }
-
-    // Run redirect verification BEFORE wiring/loading Paystack so verifying and
-    // paymentStatusLocked block inline.js onload from clearing status or enabling #pay.
-    checkRedirectReference();
 
     // Load Paystack inline script if it is not here yet, then wire the button.
     if (window.PaystackPop) {
         wireButton();
     } else {
+        btn.disabled = true;
         if (!paymentStatusLocked) {
             msg.textContent = 'Loading payment gateway…';
         }
