@@ -74,6 +74,7 @@ describe('Wave 2 payment & bridge regression gates', () => {
                         status: 'success',
                         amount: 1800,
                         currency: 'ZAR',
+                        reference: ref,
                         customer: { email: 'x@y.com' },
                     },
                 }),

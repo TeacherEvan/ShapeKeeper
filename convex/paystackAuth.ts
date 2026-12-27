@@ -50,7 +50,16 @@ export function isForeignAppReference(ref: unknown): boolean {
 export function isNonUnlockMetadata(
     data: { metadata?: unknown } | null | undefined
 ): boolean {
-    const meta = data?.metadata;
+    let meta = data?.metadata;
+    if (typeof meta === 'string') {
+        const trimmed = meta.trim();
+        if (!trimmed) return false;
+        try {
+            meta = JSON.parse(trimmed);
+        } catch {
+            return false;
+        }
+    }
     if (!meta || typeof meta !== 'object') return false;
     const record = meta as Record<string, unknown>;
     if (record.kind === 'voluntary-tip' || record.product === 'shapekeeper-tip') return true;
@@ -82,13 +91,10 @@ export function paymentMatchesOrder(
     ) {
         return false;
     }
-    if (
-        typeof expectedReference === 'string' &&
-        expectedReference.length > 0 &&
-        data.reference !== undefined &&
-        data.reference !== null
-    ) {
-        if (String(data.reference).trim() !== expectedReference) return false;
+    if (typeof expectedReference === 'string' && expectedReference.length > 0) {
+        if (typeof data.reference !== 'string' || data.reference.trim() !== expectedReference) {
+            return false;
+        }
     }
     return true;
 }

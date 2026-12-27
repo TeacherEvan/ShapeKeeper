@@ -275,6 +275,7 @@ describe('api/paystack/verify', () => {
                     status: 'success',
                     amount: 1800,
                     currency: 'ZAR',
+                    reference: 'ref_verify_ok_1',
                     customer: { email: 'a@b.com' },
                 },
             }),

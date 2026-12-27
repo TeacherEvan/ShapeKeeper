@@ -420,12 +420,17 @@ describe('Payment security audit regressions', () => {
             // 1. Valid tip succeeds without key
             vi.stubGlobal(
                 'fetch',
-                vi.fn(async () => ({
+                vi.fn(async (url) => ({
                     ok: true,
                     status: 200,
                     json: async () => ({
                         status: true,
-                        data: { status: 'success', amount: 2000, currency: 'ZAR' },
+                        data: {
+                            status: 'success',
+                            amount: 2000,
+                            currency: 'ZAR',
+                            reference: decodeURIComponent(String(url).split('/').pop() || ''),
+                        },
                     }),
                 }))
             );
@@ -543,7 +548,12 @@ describe('Payment security audit regressions', () => {
                             ok: true,
                             status: 200,
                             json: async () => ({
-                                data: { status: 'success', amount: 1800, currency: 'ZAR' },
+                                data: {
+                                    status: 'success',
+                                    amount: 1800,
+                                    currency: 'ZAR',
+                                    reference: 'SK-bridge_fail_verify_1',
+                                },
                             }),
                         };
                     }
@@ -773,7 +783,12 @@ describe('Payment security audit regressions', () => {
                             ok: true,
                             status: 200,
                             json: async () => ({
-                                data: { status: 'success', amount: 1800, currency: 'ZAR' },
+                                data: {
+                                    status: 'success',
+                                    amount: 1800,
+                                    currency: 'ZAR',
+                                    reference: 'SK-revoked_verify_1',
+                                },
                             }),
                         };
                     }
@@ -823,7 +838,12 @@ describe('Payment security audit regressions', () => {
                             ok: true,
                             status: 200,
                             json: async () => ({
-                                data: { status: 'success', amount: 1800, currency: 'ZAR' },
+                                data: {
+                                    status: 'success',
+                                    amount: 1800,
+                                    currency: 'ZAR',
+                                    reference: 'SK-refunded_verify_1',
+                                },
                             }),
                         };
                     }
@@ -1567,6 +1587,132 @@ describe('Payment security audit regressions', () => {
             );
             expect(localRevRes.statusCode).toBe(402);
             expect(bridgeCalledForLocal).toBe(0);
+        } finally {
+            vi.unstubAllGlobals();
+            process.env = prevEnv;
+        }
+    });
+
+    it('Finding 4: fails closed on missing data.reference and rejects stringified JSON tip/foreign-app metadata', async () => {
+        const prevEnv = { ...process.env };
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + '4'.repeat(40);
+        process.env.PAYSTACK_AMOUNT_KOBO = '1800';
+        process.env.PAYSTACK_CURRENCY = 'ZAR';
+        delete process.env.CONVEX_BRIDGE_URL;
+        delete process.env.VERCEL_ENV;
+        try {
+            vi.resetModules();
+            const payment = await import('../api/_lib/payment.js');
+            for (const badRef of [undefined, null, '', 12345]) {
+                expect(
+                    payment.paymentMatchesOrder(
+                        { status: 'success', amount: 1800, currency: 'ZAR', reference: badRef },
+                        1800,
+                        'ZAR',
+                        'SK-EXPECTED1'
+                    )
+                ).toBe(false);
+            }
+            expect(payment.isNonUnlockMetadata({ metadata: '{"kind":"voluntary-tip"}' })).toBe(
+                true
+            );
+            expect(payment.isNonUnlockMetadata({ metadata: '{"product":"shapekeeper-tip"}' })).toBe(
+                true
+            );
+            expect(payment.isNonUnlockMetadata({ metadata: '{"app":"kiepie-quad"}' })).toBe(true);
+            expect(payment.isNonUnlockMetadata({ metadata: '{"app":"shapekeeper"}' })).toBe(false);
+            expect(payment.isNonUnlockMetadata({ metadata: 'not-json' })).toBe(false);
+
+            const { default: verifyHandler } = await import('../api/paystack/verify.js');
+            const { verifyPaymentHandler } = await import('../convex/http.ts');
+
+            // End-to-end: omitted reference rejected with 402 on both rails
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async () => ({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        data: { status: 'success', amount: 1800, currency: 'ZAR' },
+                    }),
+                }))
+            );
+            const vMissing = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.141',
+                    },
+                    body: { reference: 'SK-missing_ref_1' },
+                },
+                vMissing
+            );
+            expect(vMissing.statusCode).toBe(402);
+
+            const cMissing = await verifyPaymentHandler(
+                { runMutation: vi.fn(async () => ({ allowed: true })) },
+                new Request('https://example.convex.site/paystack/verify', {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'content-type': 'application/json',
+                    },
+                    body: JSON.stringify({ reference: 'SK-missing_ref_1' }),
+                })
+            );
+            expect(cMissing.status).toBe(402);
+
+            // End-to-end: stringified tip/foreign-app metadata rejected with 402 on both rails
+            for (const metadata of [
+                '{"kind":"voluntary-tip"}',
+                '{"product":"shapekeeper-tip"}',
+                '{"app":"kiepie-quad"}',
+            ]) {
+                vi.stubGlobal(
+                    'fetch',
+                    vi.fn(async () => ({
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            data: {
+                                status: 'success',
+                                amount: 1800,
+                                currency: 'ZAR',
+                                reference: 'SK-strmeta_1',
+                                metadata,
+                            },
+                        }),
+                    }))
+                );
+                const vStr = createRes();
+                await verifyHandler(
+                    {
+                        method: 'POST',
+                        headers: {
+                            origin: 'https://shape-keeper.vercel.app',
+                            'x-real-ip': '203.0.113.142',
+                        },
+                        body: { reference: 'SK-strmeta_1' },
+                    },
+                    vStr
+                );
+                expect(vStr.statusCode).toBe(402);
+
+                const cStr = await verifyPaymentHandler(
+                    { runMutation: vi.fn(async () => ({ allowed: true })) },
+                    new Request('https://example.convex.site/paystack/verify', {
+                        method: 'POST',
+                        headers: {
+                            origin: 'https://shape-keeper.vercel.app',
+                            'content-type': 'application/json',
+                        },
+                        body: JSON.stringify({ reference: 'SK-strmeta_1' }),
+                    })
+                );
+                expect(cStr.status).toBe(402);
+            }
         } finally {
             vi.unstubAllGlobals();
             process.env = prevEnv;
