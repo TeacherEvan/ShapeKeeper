@@ -510,6 +510,21 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
         if (TIP_REF_PREFIX.test(reference)) {
             return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
         }
+        if (/^kp-/i.test(reference)) {
+            return json(
+                { ok: false, reason: 'Cross-app references cannot unlock ShapeKeeper' },
+                400,
+                origin
+            );
+        }
+
+        const expectedKobo = EXPECTED_KOBO();
+        if (expectedKobo === null) {
+            return json({ ok: false, reason: 'Payments misconfigured' }, 503, origin);
+        }
+        if (amountKobo !== null && amountKobo !== expectedKobo) {
+            return json({ ok: false, reason: 'Payment amount mismatch' }, 400, origin);
+        }
 
         const secret = SECRET();
         if (!secret) return json({ ok: false, reason: 'Not configured' }, 503, origin);
@@ -519,10 +534,23 @@ export async function bridgeRecordLicenceHandler(ctx: any, request: Request): Pr
         const r = (await ctx.runMutation(internal.licences.issue, {
             keyHash,
             reference,
-            amountKobo: amountKobo ?? EXPECTED_KOBO() ?? 1800,
+            amountKobo: amountKobo ?? expectedKobo,
         })) as { refunded?: boolean; created?: boolean; status?: string } | null;
 
-        if (r?.refunded) return json({ ok: false, reason: 'Reference was refunded' }, 402, origin);
+        if (r?.refunded) {
+            return json(
+                { ok: false, status: 'refunded', reason: 'Reference was refunded' },
+                402,
+                origin
+            );
+        }
+        if (r?.status === 'revoked') {
+            return json(
+                { ok: false, status: 'revoked', reason: 'Licence was revoked' },
+                402,
+                origin
+            );
+        }
         return json({ ok: true, minted: !!r?.created, status: r?.status ?? 'active' }, 200, origin);
     } catch (e: any) {
         console.error('[bridge/record-licence] uncaught', String(e?.stack || e));
@@ -556,6 +584,13 @@ export async function bridgeRevokeLicenceHandler(ctx: any, request: Request): Pr
         }
         if (TIP_REF_PREFIX.test(reference)) {
             return json({ ok: false, reason: 'Tip references cannot unlock levels' }, 400, origin);
+        }
+        if (/^kp-/i.test(reference)) {
+            return json(
+                { ok: false, reason: 'Cross-app references cannot unlock ShapeKeeper' },
+                400,
+                origin
+            );
         }
 
         // Atomic tombstone + licence revocation inside one Convex mutation.

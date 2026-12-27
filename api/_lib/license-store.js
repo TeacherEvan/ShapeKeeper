@@ -190,14 +190,21 @@ export async function persistBridge(reference, amountKobo, _email) {
             signal: controller.signal,
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || data?.ok !== true) {
+        const licenceStatus = typeof data?.status === 'string' ? data.status : undefined;
+        if (
+            !res.ok ||
+            data?.ok !== true ||
+            licenceStatus === 'revoked' ||
+            licenceStatus === 'refunded'
+        ) {
             return {
                 bridged: false,
                 status: res.status,
+                licenceStatus,
                 reason: data?.reason || 'bridge rejected',
             };
         }
-        return { bridged: true, minted: !!data.minted };
+        return { bridged: true, minted: !!data.minted, licenceStatus };
     } catch (err) {
         return { bridged: false, error: String(err?.message || err) };
     } finally {

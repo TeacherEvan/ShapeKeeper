@@ -5,6 +5,8 @@
 
 import {
     mintLicence,
+    markRefunded,
+    revokeByReference,
     paymentMatchesOrder,
     checkRateLimit,
     persistBridge,
@@ -91,6 +93,13 @@ export default async function handler(req, res) {
     }
     const secret = rawSecret.trim();
 
+    const bridgeConfigured = Boolean(process.env.CONVEX_BRIDGE_URL?.trim());
+    if (!isTip && process.env.VERCEL_ENV === 'production' && !bridgeConfigured) {
+        return res
+            .status(503)
+            .json({ ok: false, reason: 'Payments misconfigured - durable ledger unavailable' });
+    }
+
     try {
         const response = await fetch(`${PAYSTACK_API}${encodeURIComponent(reference)}`, {
             headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
@@ -147,13 +156,35 @@ export default async function handler(req, res) {
 
         // Mirror into the Convex durable ledger BEFORE answering the buyer, so
         // the licence exists server-side even if this instance evaporates a
-        // millisecond later. Retry once on transient failure; if CONVEX_BRIDGE_URL
-        // is configured and durable persistence still fails, fail closed (502)
-        // so the buyer is never handed a key Convex immediately rejects.
+        // millisecond later. Definitive 402/revoked/refunded verdicts are never
+        // retried; revoke local cache immediately and answer 402.
+        const isInactiveVerdict = (b) =>
+            b?.status === 402 || b?.licenceStatus === 'refunded' || b?.licenceStatus === 'revoked';
         let bridge = await persistBridge(reference, amount);
-        const bridgeConfigured = Boolean(process.env.CONVEX_BRIDGE_URL?.trim());
+        if (isInactiveVerdict(bridge)) {
+            if (bridge?.licenceStatus === 'refunded' || /refund/i.test(bridge?.reason || '')) {
+                await markRefunded(reference);
+            }
+            await revokeByReference(reference);
+            const reason =
+                bridge?.licenceStatus === 'revoked'
+                    ? 'This licence was revoked. Contact support.'
+                    : 'This payment was refunded. Contact support.';
+            return res.status(402).json({ ok: false, reason });
+        }
         if (!bridge?.bridged && bridgeConfigured) {
             bridge = await persistBridge(reference, amount);
+            if (isInactiveVerdict(bridge)) {
+                if (bridge?.licenceStatus === 'refunded' || /refund/i.test(bridge?.reason || '')) {
+                    await markRefunded(reference);
+                }
+                await revokeByReference(reference);
+                const reason =
+                    bridge?.licenceStatus === 'revoked'
+                        ? 'This licence was revoked. Contact support.'
+                        : 'This payment was refunded. Contact support.';
+                return res.status(402).json({ ok: false, reason });
+            }
         }
         if (!bridge?.bridged) {
             if (bridgeConfigured) {

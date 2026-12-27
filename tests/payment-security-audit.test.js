@@ -675,4 +675,218 @@ describe('Payment security audit regressions', () => {
         licences[0].status = 'active';
         expect(await getByHashHandler({ db }, { keyHash: 'hash_1' })).toEqual({ valid: false });
     });
+
+    it('P0-1: bridge rejects revoked licences (402), mismatched amountKobo (400), kp- refs (400), and verify short-circuits 402 without retry + fails closed in prod', async () => {
+        const prevSecret = process.env.PAYSTACK_SECRET_KEY;
+        const prevBridgeUrl = process.env.CONVEX_BRIDGE_URL;
+        const prevBridgeToken = process.env.CONVEX_BRIDGE_TOKEN;
+        const prevAmount = process.env.PAYSTACK_AMOUNT_KOBO;
+        const prevCurrency = process.env.PAYSTACK_CURRENCY;
+        const prevVercelEnv = process.env.VERCEL_ENV;
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + 'd'.repeat(40);
+        process.env.BRIDGE_TOKEN = 'b'.repeat(40);
+        process.env.CONVEX_BRIDGE_URL = 'https://example.convex.site';
+        process.env.CONVEX_BRIDGE_TOKEN = 'b'.repeat(40);
+        process.env.PAYSTACK_AMOUNT_KOBO = '1800';
+        process.env.PAYSTACK_CURRENCY = 'ZAR';
+        try {
+            vi.resetModules();
+            const { bridgeRecordLicenceHandler, bridgeRevokeLicenceHandler } =
+                await import('../convex/http.ts');
+
+            const revokedCtx = {
+                runMutation: vi.fn(async () => ({
+                    created: false,
+                    status: 'revoked',
+                    key: '',
+                })),
+            };
+            const revokedRes = await bridgeRecordLicenceHandler(
+                revokedCtx,
+                new Request('https://example.convex.site/bridge/record-licence', {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        'x-bridge-token': 'b'.repeat(40),
+                    },
+                    body: JSON.stringify({ reference: 'SK-revoked_bridge_1', amountKobo: 1800 }),
+                })
+            );
+            expect(revokedRes.status).toBe(402);
+            expect(await revokedRes.json()).toMatchObject({ ok: false, status: 'revoked' });
+
+            const badAmtRes = await bridgeRecordLicenceHandler(
+                revokedCtx,
+                new Request('https://example.convex.site/bridge/record-licence', {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        'x-bridge-token': 'b'.repeat(40),
+                    },
+                    body: JSON.stringify({ reference: 'SK-bad_amt_bridge_1', amountKobo: 500 }),
+                })
+            );
+            expect(badAmtRes.status).toBe(400);
+
+            const kpRecRes = await bridgeRecordLicenceHandler(
+                revokedCtx,
+                new Request('https://example.convex.site/bridge/record-licence', {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        'x-bridge-token': 'b'.repeat(40),
+                    },
+                    body: JSON.stringify({
+                        reference: 'kp-lea-ZAR-' + 'a'.repeat(32),
+                        amountKobo: 1800,
+                    }),
+                })
+            );
+            expect(kpRecRes.status).toBe(400);
+
+            const kpRevRes = await bridgeRevokeLicenceHandler(
+                revokedCtx,
+                new Request('https://example.convex.site/bridge/revoke-licence', {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        'x-bridge-token': 'b'.repeat(40),
+                    },
+                    body: JSON.stringify({ reference: 'kp-lea-ZAR-' + 'a'.repeat(32) }),
+                })
+            );
+            expect(kpRevRes.status).toBe(400);
+
+            // verify.js must NOT retry 402 from bridge, must revoke local cache, and return 402
+            delete process.env.KV_REST_API_URL;
+            delete process.env.KV_REST_API_TOKEN;
+            vi.resetModules();
+            const store = await import('../api/_lib/license-store.js');
+            const { default: verifyHandler } = await import('../api/paystack/verify.js');
+
+            let bridgeCalls = 0;
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async (url) => {
+                    if (String(url).includes('api.paystack.co')) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            json: async () => ({
+                                data: { status: 'success', amount: 1800, currency: 'ZAR' },
+                            }),
+                        };
+                    }
+                    bridgeCalls++;
+                    return {
+                        ok: false,
+                        status: 402,
+                        json: async () => ({
+                            ok: false,
+                            status: 'revoked',
+                            reason: 'Licence was revoked',
+                        }),
+                    };
+                })
+            );
+
+            const vRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.88',
+                    },
+                    body: { reference: 'SK-revoked_verify_1' },
+                },
+                vRes
+            );
+            expect(bridgeCalls).toBe(1);
+            expect(vRes.statusCode).toBe(402);
+            expect(vRes.body.ok).toBe(false);
+            expect(vRes.body.key).toBeUndefined();
+            const derived = await deriveLicenceKey(
+                'SK-revoked_verify_1',
+                process.env.PAYSTACK_SECRET_KEY
+            );
+            const cached = await store.getLicenceByKey(derived);
+            expect(cached?.status).toBe('revoked');
+
+            // refunded bridge response marks refund tombstone
+            let refundBridgeCalls = 0;
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async (url) => {
+                    if (String(url).includes('api.paystack.co')) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            json: async () => ({
+                                data: { status: 'success', amount: 1800, currency: 'ZAR' },
+                            }),
+                        };
+                    }
+                    refundBridgeCalls++;
+                    return {
+                        ok: false,
+                        status: 402,
+                        json: async () => ({
+                            ok: false,
+                            status: 'refunded',
+                            reason: 'Reference was refunded',
+                        }),
+                    };
+                })
+            );
+            const vRefRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.89',
+                    },
+                    body: { reference: 'SK-refunded_verify_1' },
+                },
+                vRefRes
+            );
+            expect(refundBridgeCalls).toBe(1);
+            expect(vRefRes.statusCode).toBe(402);
+            expect(await store.isRefunded('SK-refunded_verify_1')).toBe(true);
+
+            // production without CONVEX_BRIDGE_URL fails closed with 503
+            process.env.VERCEL_ENV = 'production';
+            delete process.env.CONVEX_BRIDGE_URL;
+            const prodRes = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '203.0.113.90',
+                    },
+                    body: { reference: 'SK-prod_nobridge_1' },
+                },
+                prodRes
+            );
+            expect(prodRes.statusCode).toBe(503);
+            expect(prodRes.body.ok).toBe(false);
+        } finally {
+            vi.unstubAllGlobals();
+            if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+            else process.env.PAYSTACK_SECRET_KEY = prevSecret;
+            if (prevBridgeUrl === undefined) delete process.env.CONVEX_BRIDGE_URL;
+            else process.env.CONVEX_BRIDGE_URL = prevBridgeUrl;
+            if (prevBridgeToken === undefined) delete process.env.CONVEX_BRIDGE_TOKEN;
+            else process.env.CONVEX_BRIDGE_TOKEN = prevBridgeToken;
+            if (prevAmount === undefined) delete process.env.PAYSTACK_AMOUNT_KOBO;
+            else process.env.PAYSTACK_AMOUNT_KOBO = prevAmount;
+            if (prevCurrency === undefined) delete process.env.PAYSTACK_CURRENCY;
+            else process.env.PAYSTACK_CURRENCY = prevCurrency;
+            if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+            else process.env.VERCEL_ENV = prevVercelEnv;
+            delete process.env.BRIDGE_TOKEN;
+        }
+    });
 });
