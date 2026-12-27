@@ -106,6 +106,25 @@ export default async function handler(req, res) {
             .json({ ok: false, reason: 'Payments misconfigured - durable ledger unavailable' });
     }
 
+    // Per-reference and global backstops run after shape/config checks so
+    // malformed traffic cannot exhaust the shared Paystack budget.
+    const refLimit = checkRateLimit(reference, 10, 60_000, 'paystack-verify-ref');
+    if (!refLimit.allowed) {
+        setRateLimitHeaders(res, 10, refLimit);
+        return res
+            .status(429)
+            .json({ ok: false, reason: 'Too many requests. Try again later.', rateLimit: refLimit });
+    }
+    const globalLimit = checkRateLimit('global', 120, 60_000, 'paystack-verify-global');
+    if (!globalLimit.allowed) {
+        setRateLimitHeaders(res, 120, globalLimit);
+        return res.status(429).json({
+            ok: false,
+            reason: 'Too many requests. Try again later.',
+            rateLimit: globalLimit,
+        });
+    }
+
     try {
         const response = await fetch(`${PAYSTACK_API}${encodeURIComponent(reference)}`, {
             headers: {

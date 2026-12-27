@@ -1164,4 +1164,163 @@ describe('Payment security audit regressions', () => {
             else process.env.CONVEX_BRIDGE_URL = prevBridgeUrl;
         }
     });
+
+    it('P1-4 / P2-3 / P3-2: getClientIp, SHAPEKEEPER_SITE_ORIGIN, per-ref/per-key RL, raw form body, and logger redaction', async () => {
+        const prevSkOrigin = process.env.SHAPEKEEPER_SITE_ORIGIN;
+        const prevKpOrigin = process.env.KIEPIE_SITE_ORIGIN;
+        const prevSecret = process.env.PAYSTACK_SECRET_KEY;
+        const prevBridge = process.env.CONVEX_BRIDGE_URL;
+        const prevVercelEnv = process.env.VERCEL_ENV;
+        const prevAmount = process.env.PAYSTACK_AMOUNT_KOBO;
+        const prevCurrency = process.env.PAYSTACK_CURRENCY;
+        process.env.SHAPEKEEPER_SITE_ORIGIN = 'https://custom-sk.example';
+        process.env.KIEPIE_SITE_ORIGIN = 'https://kiepie-other.example';
+        process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + 'g'.repeat(40);
+        process.env.PAYSTACK_AMOUNT_KOBO = '1800';
+        process.env.PAYSTACK_CURRENCY = 'ZAR';
+        delete process.env.CONVEX_BRIDGE_URL;
+        delete process.env.VERCEL_ENV;
+        try {
+            vi.resetModules();
+            const httpSec = await import('../api/_lib/http-security.js');
+            expect(
+                httpSec.getClientIp({
+                    headers: {
+                        'x-vercel-forwarded-for': '203.0.113.10, 198.51.100.2',
+                        'x-forwarded-for': '9.9.9.9, 8.8.8.8',
+                    },
+                })
+            ).toBe('198.51.100.2');
+
+            const origins = httpSec.getAllowedOrigins();
+            expect(origins).toContain('https://custom-sk.example');
+            expect(origins).not.toContain('https://kiepie-other.example');
+            expect(httpSec.resolveSiteOrigin).toBeUndefined();
+
+            // verify.js enforces per-reference cap across rotated IPs (429 on 11th request)
+            const { default: verifyHandler } = await import('../api/paystack/verify.js');
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async () => ({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        data: {
+                            status: 'success',
+                            amount: 1800,
+                            currency: 'ZAR',
+                            reference: 'SK-rl_per_ref_1',
+                        },
+                    }),
+                }))
+            );
+            for (let i = 0; i < 10; i++) {
+                const r = createRes();
+                await verifyHandler(
+                    {
+                        method: 'POST',
+                        headers: {
+                            origin: 'https://shape-keeper.vercel.app',
+                            'x-real-ip': `198.51.100.${i + 1}`,
+                        },
+                        body: { reference: 'SK-rl_per_ref_1' },
+                    },
+                    r
+                );
+                expect(r.statusCode).toBe(200);
+            }
+            const eleventh = createRes();
+            await verifyHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'x-real-ip': '198.51.100.200',
+                    },
+                    body: { reference: 'SK-rl_per_ref_1' },
+                },
+                eleventh
+            );
+            expect(eleventh.statusCode).toBe(429);
+
+            // validate.js parses raw form-urlencoded string body and enforces per-key RL
+            const { default: validateHandler } = await import('../api/license/validate.js');
+            const rawFormRes = createRes();
+            await validateHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'content-type': 'application/x-www-form-urlencoded',
+                        'x-real-ip': '192.0.2.1',
+                    },
+                    body: 'license_key=SK-ABCD-EFGH-JKLM-NPQR',
+                },
+                rawFormRes
+            );
+            expect(rawFormRes.statusCode).toBe(200);
+            expect(rawFormRes.body.valid).toBe(false);
+
+            for (let i = 0; i < 19; i++) {
+                const r = createRes();
+                await validateHandler(
+                    {
+                        method: 'POST',
+                        headers: {
+                            origin: 'https://shape-keeper.vercel.app',
+                            'content-type': 'application/x-www-form-urlencoded',
+                            'x-real-ip': `192.0.2.${i + 10}`,
+                        },
+                        body: 'license_key=SK-ABCD-EFGH-JKLM-NPQR',
+                    },
+                    r
+                );
+                expect(r.statusCode).toBe(200);
+            }
+            const blockedKey = createRes();
+            await validateHandler(
+                {
+                    method: 'POST',
+                    headers: {
+                        origin: 'https://shape-keeper.vercel.app',
+                        'content-type': 'application/x-www-form-urlencoded',
+                        'x-real-ip': '192.0.2.250',
+                    },
+                    body: 'license_key=SK-ABCD-EFGH-JKLM-NPQR',
+                },
+                blockedKey
+            );
+            expect(blockedKey.statusCode).toBe(429);
+
+            // logger redacts signature and cookie while preserving hasSignature
+            const logSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+            const { logger } = await import('../api/_lib/logger.js');
+            logger.info('redaction probe', {
+                signature: 'deadbeef',
+                cookie: 'session=secret',
+                hasSignature: true,
+            });
+            expect(logSpy).toHaveBeenCalledTimes(1);
+            const emitted = JSON.parse(logSpy.mock.calls[0][0]);
+            expect(emitted.signature).toBe('[REDACTED]');
+            expect(emitted.cookie).toBe('[REDACTED]');
+            expect(emitted.hasSignature).toBe(true);
+        } finally {
+            vi.unstubAllGlobals();
+            if (prevSkOrigin === undefined) delete process.env.SHAPEKEEPER_SITE_ORIGIN;
+            else process.env.SHAPEKEEPER_SITE_ORIGIN = prevSkOrigin;
+            if (prevKpOrigin === undefined) delete process.env.KIEPIE_SITE_ORIGIN;
+            else process.env.KIEPIE_SITE_ORIGIN = prevKpOrigin;
+            if (prevSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+            else process.env.PAYSTACK_SECRET_KEY = prevSecret;
+            if (prevBridge === undefined) delete process.env.CONVEX_BRIDGE_URL;
+            else process.env.CONVEX_BRIDGE_URL = prevBridge;
+            if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+            else process.env.VERCEL_ENV = prevVercelEnv;
+            if (prevAmount === undefined) delete process.env.PAYSTACK_AMOUNT_KOBO;
+            else process.env.PAYSTACK_AMOUNT_KOBO = prevAmount;
+            if (prevCurrency === undefined) delete process.env.PAYSTACK_CURRENCY;
+            else process.env.PAYSTACK_CURRENCY = prevCurrency;
+        }
+    });
 });
