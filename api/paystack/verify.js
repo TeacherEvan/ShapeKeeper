@@ -111,9 +111,11 @@ export default async function handler(req, res) {
     const refLimit = checkRateLimit(reference, 10, 60_000, 'paystack-verify-ref');
     if (!refLimit.allowed) {
         setRateLimitHeaders(res, 10, refLimit);
-        return res
-            .status(429)
-            .json({ ok: false, reason: 'Too many requests. Try again later.', rateLimit: refLimit });
+        return res.status(429).json({
+            ok: false,
+            reason: 'Too many requests. Try again later.',
+            rateLimit: refLimit,
+        });
     }
     const globalLimit = checkRateLimit('global', 120, 60_000, 'paystack-verify-global');
     if (!globalLimit.allowed) {

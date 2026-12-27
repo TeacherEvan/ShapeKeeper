@@ -39,9 +39,7 @@ const FOREIGN_REF_PREFIX = /^kp-/i;
 function extractWebhookReference(eventType, data) {
     if (!data || typeof data !== 'object') return '';
     const nested =
-        data.transaction && typeof data.transaction === 'object'
-            ? data.transaction.reference
-            : '';
+        data.transaction && typeof data.transaction === 'object' ? data.transaction.reference : '';
     if (eventType === 'refund.processed' || eventType === 'refund.success') {
         return data.transaction_reference || nested || data.reference || '';
     }
