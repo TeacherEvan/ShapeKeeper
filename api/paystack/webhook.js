@@ -184,7 +184,20 @@ export default async function handler(req, res) {
             case 'refund.processed':
             case 'refund.success':
             case 'charge.dispute.create':
-            case 'charge.dispute.success': {
+            case 'charge.dispute.resolve': {
+                if (
+                    eventType === 'charge.dispute.resolve' &&
+                    String(data?.resolution || '')
+                        .trim()
+                        .toLowerCase() === 'declined'
+                ) {
+                    logger.info('Dispute resolved in merchant favour (no revocation)', {
+                        requestId,
+                        event: eventType,
+                        reference: reference || undefined,
+                    });
+                    break;
+                }
                 // Voluntary tips never mint licences, so tip refunds must not write
                 // licence tombstones or trigger bridge revokes.
                 if (reference && TIP_REF_PREFIX.test(reference)) {
@@ -201,8 +214,24 @@ export default async function handler(req, res) {
                 if (reference) {
                     await markRefunded(reference);
                     await revokeByReference(reference);
+                    const bridgeUrlConfigured = Boolean(process.env.CONVEX_BRIDGE_URL?.trim());
+                    const bridgeTokenValid =
+                        (process.env.CONVEX_BRIDGE_TOKEN?.trim() || '').length >= 32;
+                    if (
+                        process.env.VERCEL_ENV === 'production' &&
+                        (!bridgeUrlConfigured || !bridgeTokenValid)
+                    ) {
+                        logger.error(
+                            'Durable revoke bridge not configured in production — returning 503 for Paystack retry',
+                            { requestId, reference }
+                        );
+                        return res.status(503).json({
+                            received: false,
+                            error: 'Durable revoke bridge not configured',
+                        });
+                    }
                     const bridge = await persistBridgeRevoke(reference);
-                    if (Boolean(process.env.CONVEX_BRIDGE_URL?.trim()) && !bridge?.bridged) {
+                    if (bridgeUrlConfigured && !bridge?.bridged) {
                         logger.error('Bridge revoke failed — returning 502 for Paystack retry', {
                             requestId,
                             reference,

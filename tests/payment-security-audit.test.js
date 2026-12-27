@@ -1718,4 +1718,133 @@ describe('Payment security audit regressions', () => {
             process.env = prevEnv;
         }
     });
+
+    it('Finding 5: handles charge.dispute.resolve (skipping declined), ignores charge.dispute.success, and fails closed in prod webhook without bridge', async () => {
+        const prevEnv = { ...process.env };
+        const secret = 'sk_test_dispute5_' + '5'.repeat(32);
+        process.env.PAYSTACK_SECRET_KEY = secret;
+        delete process.env.CONVEX_BRIDGE_URL;
+        delete process.env.CONVEX_BRIDGE_TOKEN;
+        delete process.env.VERCEL_ENV;
+        try {
+            vi.resetModules();
+            vi.doMock('../api/_lib/license-store.js', () => ({
+                markRefunded: vi.fn(async () => true),
+                revokeByReference: vi.fn(async () => true),
+                isRefunded: vi.fn(async () => false),
+                persistBridgeRevoke: vi.fn(async () => ({ bridged: true })),
+            }));
+            const store = await import('../api/_lib/license-store.js');
+            const { default: vercelWebhook } = await import('../api/paystack/webhook.js');
+            const { paystackWebhookHandler } = await import('../convex/http.ts');
+
+            const cMutations = [];
+            const cCtx = {
+                runMutation: vi.fn(async (_fn, args) => {
+                    cMutations.push(args);
+                }),
+                runQuery: vi.fn(),
+            };
+
+            const sendBoth = async (payload) => {
+                const raw = JSON.stringify(payload);
+                const sig = await hmac512Hex(secret, raw);
+                const vRes = createRes();
+                await vercelWebhook(mockWebhookReq(raw, { 'x-paystack-signature': sig }), vRes);
+                const cRes = await paystackWebhookHandler(
+                    cCtx,
+                    new Request('https://example.convex.site/paystack/webhook', {
+                        method: 'POST',
+                        headers: { 'x-paystack-signature': sig },
+                        body: raw,
+                    })
+                );
+                return { vRes, cRes };
+            };
+
+            // 1. charge.dispute.resolve (merchant-accepted and omitted resolution) revokes on both rails
+            const r1 = await sendBoth({
+                event: 'charge.dispute.resolve',
+                data: {
+                    resolution: 'merchant-accepted',
+                    transaction: { reference: 'SK-dispute_res_1' },
+                },
+            });
+            expect(r1.vRes.statusCode).toBe(200);
+            expect(r1.cRes.status).toBe(200);
+
+            const r2 = await sendBoth({
+                event: 'charge.dispute.resolve',
+                data: { transaction: { reference: 'SK-dispute_res_2' } },
+            });
+            expect(r2.vRes.statusCode).toBe(200);
+            expect(r2.cRes.status).toBe(200);
+
+            // 2. charge.dispute.resolve (declined = merchant won) must NOT revoke
+            const rWon = await sendBoth({
+                event: 'charge.dispute.resolve',
+                data: {
+                    resolution: 'declined',
+                    transaction: { reference: 'SK-dispute_won_1' },
+                },
+            });
+            expect(rWon.vRes.statusCode).toBe(200);
+            expect(rWon.cRes.status).toBe(200);
+
+            // 3. nonexistent charge.dispute.success must NOT revoke
+            const rBad = await sendBoth({
+                event: 'charge.dispute.success',
+                data: { transaction: { reference: 'SK-dispute_fake_1' } },
+            });
+            expect(rBad.vRes.statusCode).toBe(200);
+            expect(rBad.cRes.status).toBe(200);
+
+            expect(store.markRefunded).toHaveBeenCalledTimes(2);
+            expect(store.markRefunded).toHaveBeenCalledWith('SK-dispute_res_1');
+            expect(store.markRefunded).toHaveBeenCalledWith('SK-dispute_res_2');
+            expect(store.revokeByReference).toHaveBeenCalledTimes(2);
+            expect(cMutations).toEqual([
+                { reference: 'SK-dispute_res_1' },
+                { reference: 'SK-dispute_res_2' },
+            ]);
+
+            // 4. Vercel webhook in production returns 503 when CONVEX_BRIDGE_URL or valid token is missing
+            process.env.VERCEL_ENV = 'production';
+            delete process.env.CONVEX_BRIDGE_URL;
+            const prodNoUrlRaw = JSON.stringify({
+                event: 'charge.refunded',
+                data: { reference: 'SK-prod_wh_nourl' },
+            });
+            const prodNoUrlSig = await hmac512Hex(secret, prodNoUrlRaw);
+            const prodNoUrlRes = createRes();
+            await vercelWebhook(
+                mockWebhookReq(prodNoUrlRaw, { 'x-paystack-signature': prodNoUrlSig }),
+                prodNoUrlRes
+            );
+            expect(prodNoUrlRes.statusCode).toBe(503);
+            expect(prodNoUrlRes.body.received).toBe(false);
+            expect(store.markRefunded).toHaveBeenCalledWith('SK-prod_wh_nourl');
+            expect(store.revokeByReference).toHaveBeenCalledWith('SK-prod_wh_nourl');
+
+            process.env.CONVEX_BRIDGE_URL = 'https://example.convex.site';
+            process.env.CONVEX_BRIDGE_TOKEN = 'short';
+            const prodShortTokRaw = JSON.stringify({
+                event: 'charge.dispute.create',
+                data: { transaction: { reference: 'SK-prod_wh_shorttok' } },
+            });
+            const prodShortTokSig = await hmac512Hex(secret, prodShortTokRaw);
+            const prodShortTokRes = createRes();
+            await vercelWebhook(
+                mockWebhookReq(prodShortTokRaw, { 'x-paystack-signature': prodShortTokSig }),
+                prodShortTokRes
+            );
+            expect(prodShortTokRes.statusCode).toBe(503);
+            expect(prodShortTokRes.body.received).toBe(false);
+            expect(store.markRefunded).toHaveBeenCalledWith('SK-prod_wh_shorttok');
+            expect(store.revokeByReference).toHaveBeenCalledWith('SK-prod_wh_shorttok');
+            vi.doUnmock('../api/_lib/license-store.js');
+        } finally {
+            process.env = prevEnv;
+        }
+    });
 });

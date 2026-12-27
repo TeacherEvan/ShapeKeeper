@@ -413,7 +413,10 @@ export async function paystackWebhookHandler(ctx: any, request: Request): Promis
             event.event === 'refund.processed' ||
             event.event === 'refund.success' ||
             event.event === 'charge.dispute.create' ||
-            event.event === 'charge.dispute.success') &&
+            (event.event === 'charge.dispute.resolve' &&
+                String(data?.resolution ?? '')
+                    .trim()
+                    .toLowerCase() !== 'declined')) &&
         !TIP_REF_PREFIX.test(reference)
     ) {
         // Atomic tombstone + licence revocation inside one Convex mutation.
